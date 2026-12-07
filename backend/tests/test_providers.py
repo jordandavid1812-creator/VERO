@@ -227,3 +227,15 @@ async def test_openai_compat_http_error() -> None:
     )
     events = await collect(p.stream(req(model="m")))
     assert events == [TurnError("local returned HTTP 500.")]
+
+
+def test_strip_cli_metadata_for_display() -> None:
+    from vero.providers.claude import strip_cli_metadata
+
+    raw = (
+        "  <tools-used-before-summary>mcp__vero__todo_list</tools-used-before-summary>\n  \n"
+        "[Subagent hand-back] The text below is the final report of the helper.\n"
+        "You have no to-dos.\nagentId: abc123\n"
+    )
+    assert strip_cli_metadata(raw) == "You have no to-dos."
+    assert strip_cli_metadata("plain result") == "plain result"

@@ -9,8 +9,12 @@ import {
   type Account,
   type AdminUser,
   type Invite,
+  type PermissionMode,
+  type PermissionRule,
+  type ToolSettings,
   type User,
 } from "@/lib/api";
+import { toolLabel } from "./ToolSteps";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -378,6 +382,155 @@ function Admin({ me }: { me: Account }) {
   );
 }
 
+// -- tools and permissions -----------------------------------------------------------
+const MODES: { id: PermissionMode; label: string; help: string }[] = [
+  { id: "read_only", label: "Read-only", help: "Vero can look things up, but never changes anything. Web access still asks." },
+  { id: "ask", label: "Ask (recommended)", help: "Safe lookups run on their own; anything that reaches the web or changes your data asks first." },
+  { id: "trusted", label: "Trusted", help: "Web access and changes to notes and to-dos run without asking. Commands still ask." },
+];
+const RISK: Record<string, string> = {
+  safe: "read-only",
+  web: "uses the internet",
+  write: "changes your data",
+  exec: "runs code or writes files",
+};
+
+function ToolsAndPermissions() {
+  const [data, setData] = useState<ToolSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [effect, setEffect] = useState<PermissionRule["effect"]>("allow");
+  const [tool, setTool] = useState("");
+  const [domain, setDomain] = useState("");
+  const load = useCallback(async () => setData(await api.toolSettings()), []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load().catch((e) => setError(errText(e)));
+  }, [load]);
+
+  async function run(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+  async function addRule(e: FormEvent) {
+    e.preventDefault();
+    if (!tool) return;
+    await run(() => api.addRule({ effect, tool, ...(domain.trim() ? { domain: domain.trim() } : {}) }));
+    setDomain("");
+  }
+
+  if (!data) return <Msg error={error} />;
+  return (
+    <div className="space-y-4">
+      <fieldset className="space-y-2">
+        <legend className="mb-1 text-sm text-zinc-500">When Vero wants to use a tool</legend>
+        {MODES.map((m) => (
+          <label key={m.id} className="flex cursor-pointer gap-2 text-sm">
+            <input
+              type="radio"
+              name="permission-mode"
+              value={m.id}
+              checked={data.mode === m.id}
+              onChange={() => void run(() => api.setMode(m.id))}
+              className="mt-1"
+            />
+            <span>
+              <span className="font-medium">{m.label}</span>
+              <span className="block text-zinc-500">{m.help}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+
+      <div>
+        <h4 className="mb-1 text-sm font-medium">Your rules</h4>
+        <p className="mb-2 text-xs text-zinc-500">
+          Rules override the mode. A deny rule always wins. &ldquo;Always allow&rdquo; on an approval adds a rule here.
+        </p>
+        {data.rules.length === 0 ? (
+          <p className="text-sm text-zinc-500">No rules yet.</p>
+        ) : (
+          <ul aria-label="Permission rules" className="space-y-1">
+            {data.rules.map((r) => (
+              <li key={r.id} className="flex items-center gap-2 text-sm">
+                <span
+                  className={`rounded px-1.5 py-0.5 text-xs font-medium ${
+                    r.effect === "deny"
+                      ? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+                      : r.effect === "allow"
+                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                        : "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+                  }`}
+                >
+                  {r.effect}
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {r.tool === "*" ? "all tools" : toolLabel(r.tool)}
+                  {r.domain && <span className="text-zinc-500"> on {r.domain}</span>}
+                </span>
+                <button className="text-xs text-zinc-500 hover:underline" onClick={() => void run(() => api.deleteRule(r.id))}>
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form onSubmit={addRule} className="mt-2 flex flex-wrap gap-2" aria-label="Add rule">
+          <select aria-label="Effect" value={effect} onChange={(e) => setEffect(e.target.value as PermissionRule["effect"])} className={`${field} w-auto`}>
+            <option value="allow">Allow</option>
+            <option value="ask">Ask</option>
+            <option value="deny">Deny</option>
+          </select>
+          <select aria-label="Tool" value={tool} onChange={(e) => setTool(e.target.value)} className={`${field} w-auto flex-1`}>
+            <option value="">Choose a tool…</option>
+            <option value="*">All tools</option>
+            {data.tools.map((t) => (
+              <option key={t.name} value={t.name}>
+                {toolLabel(t.name)}
+              </option>
+            ))}
+          </select>
+          {(tool === "web_fetch" || tool === "*") && (
+            <input
+              aria-label="Domain"
+              placeholder="example.com (optional)"
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              className={`${field} w-44`}
+            />
+          )}
+          <button className={btn} disabled={!tool}>
+            Add
+          </button>
+        </form>
+      </div>
+
+      <details>
+        <summary className="cursor-pointer text-sm font-medium">Available tools ({data.tools.length})</summary>
+        <ul className="mt-2 space-y-1 text-sm">
+          {data.tools.map((t) => (
+            <li key={t.name}>
+              <span className="font-medium">{toolLabel(t.name)}</span>{" "}
+              <span className="text-xs text-zinc-500">({RISK[t.risk] ?? t.risk})</span>
+              <span className="block text-xs text-zinc-500">{t.description}</span>
+            </li>
+          ))}
+        </ul>
+        {data.subagents.length > 0 && (
+          <p className="mt-2 text-xs text-zinc-500">
+            Helpers Vero can hand work to: {data.subagents.join(", ")}. Helpers never get more access than Vero itself.
+          </p>
+        )}
+      </details>
+      <Msg error={error} />
+    </div>
+  );
+}
+
 export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props) {
   const [account, setAccount] = useState<Account | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -406,6 +559,9 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             </Section>
             <Section title="Two-factor authentication">
               <TwoFactor account={account} reload={reload} />
+            </Section>
+            <Section title="Tools and permissions">
+              <ToolsAndPermissions />
             </Section>
             <Section title="Your data">
               <YourData account={account} onDeleted={onAccountDeleted} />

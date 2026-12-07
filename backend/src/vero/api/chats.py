@@ -123,6 +123,7 @@ def get_chat(
                 model=m.model,
                 status=m.status,
                 cost_usd=m.cost_usd,
+                tool_steps=list(m.tool_steps or []),
                 created_at=m.created_at,
             )
             for m in msgs
@@ -197,7 +198,8 @@ async def send_message(
         body_iter(),
         media_type="text/event-stream",
         headers={
-            "cache-control": "no-store",
+            # no-transform: stops proxies (including Next.js gzip) from buffering the stream.
+            "cache-control": "no-store, no-transform",
             "x-accel-buffering": "no",
         },
     )

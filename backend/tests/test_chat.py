@@ -21,6 +21,8 @@ def send(
 ) -> list[tuple[str, dict[str, object]]]:
     r = c.post(f"/api/chats/{cid}/messages", json={"content": content, **extra})
     assert r.status_code == 200, r.text
+    # Without no-transform the Next.js proxy gzips and buffers the whole stream.
+    assert "no-transform" in r.headers["cache-control"]
     assert r.headers["content-type"].startswith("text/event-stream")
     return parse_sse(r.text)
 

@@ -31,6 +31,8 @@ log = logging.getLogger("vero.providers.openai_compat")
 
 
 class OpenAICompatProvider:
+    supports_tools = False  # tool calling for these endpoints is not built yet
+
     def __init__(
         self,
         endpoint: OpenAICompatEndpoint,

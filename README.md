@@ -4,9 +4,9 @@ A self-hosted personal AI assistant. Claude (through the Claude Agent SDK) is th
 primary model, and any OpenAI-compatible endpoint (Ollama, OpenRouter, ...) can be
 added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md).
 
-> **Status: M1 (core chat) and M1.5 (accounts: invites, 2FA, export, delete).**
-> Tools, RAG, memory, context management, extensibility and layered settings are
-> planned (M2–M7) and **not built yet**.
+> **Status: M1 (core chat), M1.5 (accounts) and M2 (agent loop and tools).**
+> RAG, long-term memory, context management, extensibility and layered settings are
+> planned (M3–M7) and **not built yet**.
 
 ## 5-minute quickstart
 
@@ -68,13 +68,19 @@ vero/
 | Chat | Full-text search across chats (SQLite FTS5, user-scoped) | ✅ M1 |
 | Chat | Markdown + code highlighting (no raw HTML, no remote images) | ✅ M1 |
 | Chat | Model picker: Claude models + configured OpenAI-compatible models | ✅ M1 |
-| Chat | Presets (system prompt + model; tools/knowledge fields stored for M2/M3) | ✅ M1 |
+| Chat | Presets (system prompt + model + allowed tools; knowledge field stored for M3) | ✅ M1/M2 |
 | Chat | Cost per message and per conversation (Claude) | ✅ M1 |
 | Auth | Owner account at first run (setup code), argon2id, secure cookies, CSRF, login rate limit | ✅ M1 |
 | Auth | Invite links (single use, expiring), admin/user roles, user removal | ✅ M1.5 |
 | Auth | TOTP two-factor sign-in with recovery codes; password change signs out other devices | ✅ M1.5 |
 | Data | Export everything as JSON; delete account (also erases the Agent SDK's local transcripts) | ✅ M1.5 |
-| Agent | Tools (web search/fetch, notes, todos, calculator), approvals, subagents | ⏳ M2 |
+| Agent | Tools: calculator, notes, to-dos with reminders, web fetch, web search (SearXNG/Brave/Tavily) | ✅ M2 |
+| Agent | Tool calls shown as collapsible steps (helpers' steps nested), saved with the message | ✅ M2 |
+| Agent | Approve / Deny / Always allow for risky calls; every decision audited | ✅ M2 |
+| Agent | Permission modes read-only / ask (default) / trusted, plus your own allow/ask/deny rules | ✅ M2 |
+| Agent | Helpers (subagents): read-only researcher and planner, never more access than the chat | ✅ M2 |
+| Agent | SSRF-safe fetching (IP pinning, redirect and DNS-rebinding checks), untrusted-content wrapping | ✅ M2 |
+| Agent | Workspace file tools and sandboxed shell (Docker, no network) — **off by default** | ✅ M2 (opt-in) |
 | Knowledge | Uploads, hybrid BM25 + vector search, citations | ⏳ M3 |
 | Memory | Long-term memory with approval panel and audit | ⏳ M4 |
 | Context | Auto-compaction, session fork from any message | ⏳ M5 |
@@ -97,6 +103,30 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_SECRET_KEY` | generated into `data/secret.key` | Fernet key for secrets in the DB (2FA seeds). Back it up |
 | `VERO_INVITE_TTL_HOURS` | `72` | How long invite links stay valid |
 | `VERO_COOKIE_SECURE` | `true` | Keep `true`; browsers accept Secure cookies on `http://localhost` |
+| `VERO_SEARCH_PROVIDER` | `none` | `searxng`, `brave` or `tavily`; web search is offered only when set |
+| `VERO_SEARXNG_URL` | – | Base URL of your SearXNG instance (JSON format must be enabled) |
+| `BRAVE_API_KEY` / `TAVILY_API_KEY` | – | Key for the chosen search provider |
+| `VERO_FETCH_DENY_DOMAINS` | – | Comma-separated domains (and subdomains) web fetch must never open |
+| `VERO_FETCH_MAX_BYTES` / `VERO_FETCH_TIMEOUT_SECONDS` | `2000000` / `15` | Caps on each fetched page |
+| `VERO_APPROVAL_TIMEOUT_SECONDS` | `300` | An unanswered approval is treated as Deny |
+| `VERO_ENABLE_SUBAGENTS` | `true` | Offer the researcher and planner helpers |
+| `VERO_ENABLE_FILE_TOOLS` | `false` | Per-user workspace in `data/workspace/<user>`; writes always ask |
+| `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
+
+### Tools and permissions
+
+Settings → **Tools and permissions** chooses what happens when Vero wants a tool:
+
+| Mode | Read-only tools (calculator, reading notes) | Web | Changing notes/to-dos | Files / shell |
+|---|---|---|---|---|
+| Read-only | run | ask | blocked | blocked |
+| Ask (default) | run | ask | ask | ask |
+| Trusted | run | run | run | ask |
+
+Your own rules override the mode, in this order: **deny rules → hooks → ask rules →
+allow rules → mode**. A deny always wins, and nothing the model writes can change these
+settings. "Always allow" on an approval card adds an allow rule (for web fetch, only for
+that site); it takes effect from your next message.
 
 ## Development
 

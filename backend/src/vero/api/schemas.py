@@ -226,6 +226,7 @@ class MessageOut(BaseModel):
     model: str | None
     status: str
     cost_usd: float | None
+    tool_steps: list[dict[str, Any]] = []
     created_at: datetime
 
 
@@ -243,3 +244,53 @@ class SearchHitOut(BaseModel):
     title: str
     message_id: int | None
     snippet: str
+
+
+# -- tools and approvals ------------------------------------------------------------
+ToolPattern = Annotated[str, StringConstraints(pattern=r"^[a-z*][a-z0-9_*]{0,63}$")]
+Domain = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=253,
+        pattern=r"^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$",
+    ),
+]
+
+
+class ApprovalIn(In):
+    decision: Literal["allow", "deny"]
+    # "Always allow" this tool (for web_fetch: this domain) from now on.
+    remember: bool = False
+
+
+class ToolInfoOut(BaseModel):
+    name: str
+    description: str
+    risk: str
+
+
+class RuleIn(In):
+    effect: Literal["allow", "deny", "ask"]
+    tool: ToolPattern
+    domain: Domain | None = None
+
+
+class RuleOut(BaseModel):
+    id: str
+    effect: str
+    tool: str
+    domain: str | None
+    created_at: datetime
+
+
+class ToolSettingsOut(BaseModel):
+    mode: str
+    tools: list[ToolInfoOut]
+    rules: list[RuleOut]
+    subagents: list[str]
+
+
+class ModeIn(In):
+    mode: Literal["read_only", "ask", "trusted"]

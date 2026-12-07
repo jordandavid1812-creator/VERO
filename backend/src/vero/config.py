@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -72,7 +72,43 @@ class Settings(BaseSettings):
     max_message_chars: int = Field(default=32_000, ge=1, le=500_000)
     provider_timeout_seconds: float = Field(default=300.0, gt=0)
 
+    # -- agent tools (M2) -------------------------------------------------------------
+    # Web search backend: none | searxng | brave | tavily. The tool is offered only
+    # when a backend is configured.
+    search_provider: Literal["none", "searxng", "brave", "tavily"] = "none"
+    searxng_url: str | None = Field(default=None, pattern=r"^https?://")
+    brave_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("BRAVE_API_KEY", "VERO_BRAVE_API_KEY")
+    )
+    tavily_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("TAVILY_API_KEY", "VERO_TAVILY_API_KEY")
+    )
+    # web_fetch limits and deny list (comma-separated domains; subdomains included).
+    fetch_deny_domains: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    fetch_max_bytes: int = Field(default=2_000_000, ge=10_000, le=20_000_000)
+    fetch_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    fetch_max_redirects: int = Field(default=5, ge=0, le=10)
+    # Characters of tool output handed back to the model per call.
+    tool_output_max_chars: int = Field(default=20_000, ge=1_000, le=200_000)
+    # How long a tool call waits for the user's Approve/Deny before it is denied.
+    approval_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    enable_subagents: bool = True
+    # Workspace file tools and the shell tool are OFF by default (see SECURITY.md).
+    enable_file_tools: bool = False
+    enable_shell_tool: bool = False
+    shell_image: str = Field(default="python:3.12-slim", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
+    shell_timeout_seconds: int = Field(default=30, ge=1, le=600)
+    shell_memory: str = Field(default="512m", pattern=r"^[0-9]+[kmg]$")
+    shell_cpus: str = Field(default="1", pattern=r"^[0-9]+(\.[0-9]+)?$")
+
     log_level: str = "INFO"
+
+    @field_validator("fetch_deny_domains", mode="before")
+    @classmethod
+    def _split_domains(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return [d.strip().lower() for d in v.split(",") if d.strip()]
+        return v
 
     @field_validator("claude_models", mode="before")
     @classmethod
@@ -102,6 +138,11 @@ class Settings(BaseSettings):
     @property
     def claude_cwd(self) -> Path:
         return (self.data_dir / "claude-cwd").resolve()
+
+    @property
+    def workspace_root(self) -> Path:
+        """Root of per-user workspaces for the (opt-in) file and shell tools."""
+        return (self.data_dir / "workspace").resolve()
 
 
 @lru_cache

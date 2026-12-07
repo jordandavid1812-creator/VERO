@@ -125,30 +125,78 @@ The Agent SDK runs the Claude Code CLI as a subprocess. **By default it loads th
 and project settings**, which can contain hooks and MCP servers, and it offers built-in file and
 shell tools. Vero disables all of that explicitly:
 - ✅ `setting_sources=[]` (no user, project or local settings), `strict_mcp_config=True`,
-  `mcp_servers={}`, `tools=[]` (no Bash, Read, Edit, …), `permission_mode="dontAsk"`,
+  no built-in CLI tools (Bash, Read, Edit, WebFetch, … are all in `disallowed_tools`; the only
+  CLI tool offered is `Agent`, for Vero's own helpers). Vero's tools run in-process through one
+  SDK MCP server. `permission_mode` is "dontAsk" without tools and "default" with them, so every
+  call reaches `can_use_tool` (nothing is pre-approved through `allowed_tools`),
   and `CLAUDE_CONFIG_DIR` pointed at a private directory under the data volume, never the
   host's `~/.claude`. *Test:* `test_claude_options_are_isolated`. The real bundled CLI was
   run with these options during development.
 - ✅ Every run is capped by `max_turns` and `max_budget_usd`, and hitting a cap is shown to the user.
   *Test:* `test_claude_budget_cap_reported`.
-- ⏳ Tools and approvals (M2): permission modes (read-only, ask, trusted); evaluation order
-  deny, hooks, ask, allow, mode; a hook "allow" never overrides a deny; subagents never
-  gain permissions; the model can never turn off the sandbox through tool input.
-- ⏳ Shell and file tools (M2, off by default): run in a separate container with no network,
-  a read-only rootfs and resource limits; paths confined to `workspace/` with realpath
-  checks; a destructive-command denylist as defense in depth.
+- ✅ Tools and approvals (M2): every tool call goes through `can_use_tool` → `ToolRuntime.authorize`:
+  input validation (unknown fields rejected) → pre-tool hooks → permission evaluation in the
+  order **read-only ceiling → deny rules → hooks → ask rules → allow rules → mode**. A hook
+  "allow" never overrides a deny rule, and a crashing hook counts as deny. "Ask" pauses the run
+  and shows Approve / Deny / Always allow; no answer within `VERO_APPROVAL_TIMEOUT_SECONDS` means
+  deny. Approvals can only be answered by the chat's owner (others get 404).
+  *Tests:* `test_evaluation_order`, `test_mode_defaults`, `test_domain_rules`,
+  `test_failing_hook_denies`, `test_approval_allow_deny_and_timeout`,
+  `test_approval_endpoint_resolves_paused_call`, `test_read_only_mode_denies_writes_without_asking`.
+- ✅ Double gate: the tool handler runs only calls that `authorize` approved (one approval per
+  call, keyed by tool and exact input), so a tool cannot run even if the CLI skipped the
+  permission callback. *Test:* `test_execute_requires_authorization`.
+- ✅ Built-in CLI tools are refused even if requested. *Tests:*
+  `test_unknown_fields_and_tools_are_denied`, `test_claude_tooling_routes_permissions_and_runs_helpers_inline`.
+- ✅ Helpers (subagents): only `researcher` (web search/fetch) and `planner` (read notes and
+  to-dos) exist; each gets the intersection of its tool list with the chat's tools, so it can
+  never have more than the parent; their calls pass the same permission path. Helper options are
+  limited to description/prompt/type/model; they run inline with a turn cap.
+  *Tests:* `test_subagent_limits`, `test_subagents_never_exceed_parent_tools`.
+- ✅ No tool input can change the sandbox, permission mode or rules: those are only reachable
+  through the authenticated settings API (audited), never through tool arguments.
+- ✅ Shell and file tools (off by default). Files: a per-user `data/workspace/<user>` with
+  realpath confinement; absolute paths, drive letters, UNC paths, `~`, `..` escapes and symlinks
+  out of the workspace are rejected; writes use `O_NOFOLLOW`. Shell: each command runs in a new
+  Docker container with `--network none`, read-only root, tmpfs `/tmp`, `--cap-drop ALL`,
+  `no-new-privileges`, uid 65534, pid/memory/CPU limits and a timeout; a destructive-command
+  denylist is extra defense only. Both have risk "exec", which asks in every mode.
+  *Tests:* `test_path_confinement`, `test_symlink_escape_is_blocked` (skipped on Windows when
+  symlinks are not permitted), `test_file_tools_roundtrip`, `test_shell_sandbox_flags`,
+  `test_shell_denylist`.
+- ⚠️ **Security wins:** the shell tool is not available under `docker compose`. Enabling it there
+  would mean mounting `/var/run/docker.sock` into the api container, which is root on the host.
+  It works only when the api runs directly on a host with Docker. Not tested against a live
+  Docker daemon during development (none on the dev machine); the exact flags are unit-tested.
 
 ### T6. Prompt injection
 - ✅ When a chat's history cannot be resumed from the SDK session, it is passed back inside a
   labelled `<earlier_conversation>` block.
-- ⏳ (M2–M4) Tool, web and RAG output wrapped in delimited "untrusted content" blocks. Untrusted
-  content can never approve tools, change settings or write memory without the owner's
-  confirmation. Memory proposals that look like instructions or contain secrets are rejected.
+- ✅ (M2) Tool and web output is wrapped in `<untrusted_content>` blocks with a note telling the
+  model not to follow instructions inside them; attempts to close the block from inside are
+  neutralised. Tool output is also passed through secret redaction and a size cap.
+  The system prompt tells the model that tool output is data. *Tests:*
+  `test_output_is_redacted_and_wrapped`, `test_wrap_untrusted_neutralises_breakout`.
+- ✅ Untrusted content can't approve tools or change settings: approvals and rules come only from
+  the signed-in user through the API.
+- ⏳ (M3–M4) RAG output wrapping; memory proposals that look like instructions or contain secrets
+  are rejected.
 
 ### T7. SSRF from URL-fetching tools
-- ⏳ (M2) `web_fetch`: http/https only; reject `\`, tab, CR and LF; resolve DNS and block private,
-  loopback, link-local, CGNAT and metadata addresses (IPv4, IPv6 and IPv4-mapped); pin the
-  resolved IP; re-check on every redirect; size and time caps; configurable deny list.
+- ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
+  URLs and non-canonical numeric hosts (`2130706433`, `0x7f.1`, `127.1`, octal). DNS is resolved
+  inside the connection itself and the connection goes to the validated IP (no rebinding window);
+  if **any** answer is private, loopback, link-local, CGNAT, multicast, reserved, documentation
+  or metadata (IPv4, IPv6, IPv4-mapped, NAT64, 6to4, Teredo), the fetch is refused. Redirects are
+  followed manually and each hop is re-validated and re-resolved. Size, time and redirect caps,
+  only text content types, and `VERO_FETCH_DENY_DOMAINS` (subdomains included).
+  *Tests (78 cases in `tests/test_ssrf.py`):* `test_validate_url_rejects`, `test_blocked_ips`,
+  `test_fetch_public_page_and_pinned_ip`, `test_hostname_resolving_to_loopback_is_blocked`,
+  `test_mixed_dns_answers_are_blocked`, `test_redirect_to_internal_is_blocked`,
+  `test_dns_rebinding_is_blocked`, `test_too_many_redirects`, `test_response_size_is_capped`,
+  `test_fetch_times_out`, `test_real_resolver_blocks_localhost`. Also checked live with Claude:
+  a request for `http://127.0.0.1:8000/healthz` was blocked.
+- Search providers (SearXNG/Brave/Tavily) are operator config; only http(s) result URLs are kept.
 - Note: `VERO_OPENAI_COMPAT` base URLs are **operator config** and may point at private
   addresses (a local Ollama, for example). They are not reachable or changeable by the model or by users.
 
@@ -174,9 +222,19 @@ shell tools. Vero disables all of that explicitly:
   setup, registration and re-authentication attempts, failed 2FA codes, 2FA on/off, password
   changes, invites created and revoked, role changes, user removals, exports, deletions and
   preset changes.
-- ⏳ Tool approvals (M2), memory writes (M4) and settings changes (M7).
+- ✅ (M2) Tool approvals and rejections (`tool.approved`, `tool.rejected`, with a redacted input
+  summary), denied calls (`tool.denied` with the reason source), permission-mode changes and
+  rule additions/removals.
+- ⏳ Memory writes (M4) and layered settings changes (M7).
 
-## Known gaps (as of M1.5)
+## Known gaps (as of M2)
+- Tools work with Claude models only. OpenAI-compatible endpoints remain chat-only.
+- "Always allow" adds the rule immediately, but the running reply keeps the permissions it
+  started with; the rule applies from the next message.
+- A preset can narrow the tool list but cannot say "no tools at all" (an empty list means all
+  enabled tools); use Read-only mode or deny rules for that.
+- There is no notes or to-do panel in the UI yet; they are reached through chat.
+- Reminders are listed first when due, but there is no push notification.
 - There is no self-service password reset: there is no email. A user who forgets their password
   must be removed and invited again. An owner who forgets theirs must reset the database.
 - Admins see every user's username, which they need in order to manage users.

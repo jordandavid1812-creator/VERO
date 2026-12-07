@@ -1,0 +1,197 @@
+"use client";
+
+import { useState } from "react";
+import type { PendingApproval, ToolStep } from "@/lib/api";
+
+const LABELS: Record<string, string> = {
+  web_search: "Searched the web",
+  web_fetch: "Read a web page",
+  calculator: "Calculated",
+  notes_list: "Listed notes",
+  notes_read: "Read a note",
+  notes_create: "Created a note",
+  notes_update: "Updated a note",
+  notes_delete: "Deleted a note",
+  todo_list: "Checked to-dos",
+  todo_add: "Added a to-do",
+  todo_complete: "Completed a to-do",
+  todo_delete: "Deleted a to-do",
+  files_list: "Listed files",
+  files_read: "Read a file",
+  files_write: "Wrote a file",
+  shell_run: "Ran a command",
+  Agent: "Asked a helper",
+};
+
+/** One short line that says what the step was about (query, URL, title, path...). */
+function subject(step: Pick<ToolStep, "name" | "input">): string {
+  const i = step.input ?? {};
+  const pick = ["query", "url", "title", "path", "expression", "command", "description", "subagent_type"];
+  for (const k of pick) {
+    const v = i[k];
+    if (typeof v === "string" && v) return v.length > 90 ? v.slice(0, 90) + "…" : v;
+  }
+  return "";
+}
+
+export function toolLabel(name: string): string {
+  return LABELS[name] ?? name.replace(/_/g, " ");
+}
+
+function StatusIcon({ status }: { status: ToolStep["status"] }) {
+  if (status === "running")
+    return (
+      <span
+        aria-label="running"
+        className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-400 border-t-transparent"
+      />
+    );
+  if (status === "error")
+    return (
+      <span aria-label="failed" className="text-red-600">
+        ✕
+      </span>
+    );
+  return (
+    <span aria-label="done" className="text-emerald-600">
+      ✓
+    </span>
+  );
+}
+
+function Step({ step, all }: { step: ToolStep; all: ToolStep[] }) {
+  const [open, setOpen] = useState(false);
+  const children = all.filter((s) => s.parent === step.id);
+  const sub = subject(step);
+  return (
+    <li data-testid="tool-step" data-tool={step.name} data-status={step.status}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
+      >
+        <StatusIcon status={step.status} />
+        <span className="font-medium">{toolLabel(step.name)}</span>
+        {sub && <span className="min-w-0 flex-1 truncate text-zinc-500">{sub}</span>}
+        <span className="ml-auto text-xs text-zinc-400">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="ml-6 mt-1 space-y-2 border-l border-zinc-200 pl-3 text-xs dark:border-zinc-800">
+          <div>
+            <div className="mb-0.5 font-medium text-zinc-500">Input</div>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-100 p-2 dark:bg-zinc-900">
+              {JSON.stringify(step.input, null, 2)}
+            </pre>
+          </div>
+          {step.output != null && (
+            <div>
+              <div className="mb-0.5 font-medium text-zinc-500">{step.status === "error" ? "Error" : "Result"}</div>
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-100 p-2 dark:bg-zinc-900">
+                {step.output}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+      {children.length > 0 && (
+        <ul className="ml-5 border-l border-zinc-200 pl-2 dark:border-zinc-800">
+          {children.map((c) => (
+            <Step key={c.id} step={c} all={all} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+export default function ToolSteps({ steps }: { steps: ToolStep[] }) {
+  if (!steps.length) return null;
+  const ids = new Set(steps.map((s) => s.id));
+  const roots = steps.filter((s) => !s.parent || !ids.has(s.parent));
+  return (
+    <ul aria-label="Tool steps" className="mb-2 space-y-0.5">
+      {roots.map((s) => (
+        <Step key={s.id} step={s} all={steps} />
+      ))}
+    </ul>
+  );
+}
+
+type CardProps = {
+  approval: PendingApproval;
+  onDecide: (decision: "allow" | "deny", remember: boolean) => Promise<void>;
+};
+
+export function ApprovalCard({ approval, onDecide }: CardProps) {
+  const [busy, setBusy] = useState(false);
+  const domain =
+    approval.tool === "web_fetch" && typeof approval.input.url === "string"
+      ? (() => {
+          try {
+            return new URL(approval.input.url).hostname;
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+  async function decide(d: "allow" | "deny", remember = false) {
+    setBusy(true);
+    try {
+      await onDecide(d, remember);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div
+      role="group"
+      aria-label="Approval needed"
+      data-testid="approval-card"
+      className="mb-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40"
+    >
+      <div className="mb-1 font-medium">
+        Vero wants to: {toolLabel(approval.tool)}
+        {subject({ name: approval.tool, input: approval.input }) && (
+          <span className="font-normal text-zinc-600 dark:text-zinc-400">
+            {" "}
+            — {subject({ name: approval.tool, input: approval.input })}
+          </span>
+        )}
+      </div>
+      <details className="mb-2">
+        <summary className="cursor-pointer text-xs text-zinc-500">Show details</summary>
+        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-white/70 p-2 text-xs dark:bg-black/30">
+          {JSON.stringify(approval.input, null, 2)}
+        </pre>
+      </details>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void decide("allow")}
+          className="rounded-lg bg-blue-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
+        >
+          Approve
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void decide("deny")}
+          className="rounded-lg border border-zinc-300 px-3 py-1.5 disabled:opacity-50 dark:border-zinc-700"
+        >
+          Deny
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void decide("allow", true)}
+          className="rounded-lg px-3 py-1.5 text-zinc-600 hover:underline disabled:opacity-50 dark:text-zinc-400"
+          title="Takes effect from your next message"
+        >
+          {domain ? `Always allow ${domain}` : "Always allow"}
+        </button>
+      </div>
+    </div>
+  );
+}

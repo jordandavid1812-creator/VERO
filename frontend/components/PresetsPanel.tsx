@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { api, ApiError, type ModelInfo, type Preset } from "@/lib/api";
+import { useEffect, useState, type FormEvent } from "react";
+import { api, ApiError, type ModelInfo, type Preset, type ToolInfo } from "@/lib/api";
+import { toolLabel } from "./ToolSteps";
 
 type Props = {
   presets: Preset[];
@@ -10,12 +11,16 @@ type Props = {
   onChanged: () => Promise<void>;
 };
 
-type Draft = { id?: string; name: string; system_prompt: string; model: string };
-const empty: Draft = { name: "", system_prompt: "", model: "" };
+type Draft = { id?: string; name: string; system_prompt: string; model: string; tools: string[]; knowledge: string[] };
+const empty: Draft = { name: "", system_prompt: "", model: "", tools: [], knowledge: [] };
 
 export default function PresetsPanel({ presets, models, onClose, onChanged }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [available, setAvailable] = useState<ToolInfo[]>([]);
+  useEffect(() => {
+    api.toolSettings().then((t) => setAvailable(t.tools)).catch(() => setAvailable([]));
+  }, []);
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -25,8 +30,8 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
       name: draft.name,
       system_prompt: draft.system_prompt,
       model: draft.model || null,
-      tools: [],
-      knowledge: [],
+      tools: draft.tools,
+      knowledge: draft.knowledge,
     };
     try {
       if (draft.id) await api.updatePreset(draft.id, body);
@@ -57,7 +62,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
           </button>
         </div>
         <p className="mb-4 text-sm text-zinc-500">
-          A preset bundles a system prompt and model. Tools and knowledge arrive in later milestones.
+          A preset bundles a system prompt, a model and the tools it may use.
         </p>
 
         {draft ? (
@@ -93,6 +98,33 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
                 </option>
               ))}
             </select>
+            {available.length > 0 && (
+              <fieldset className="space-y-1">
+                <legend className="text-sm font-medium">Tools</legend>
+                <p className="text-xs text-zinc-500">
+                  Leave all unticked to allow every tool you have. Ticking some limits this preset to those.
+                </p>
+                <div className="grid grid-cols-2 gap-1">
+                  {available.map((t) => (
+                    <label key={t.name} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={draft.tools.includes(t.name)}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            tools: e.target.checked
+                              ? [...draft.tools, t.name]
+                              : draft.tools.filter((x) => x !== t.name),
+                          })
+                        }
+                      />
+                      {toolLabel(t.name)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             {error && (
               <p role="alert" className="text-sm text-red-600">
                 {error}
@@ -122,7 +154,14 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
                   <button
                     className="text-sm text-blue-600"
                     onClick={() =>
-                      setDraft({ id: p.id, name: p.name, system_prompt: p.system_prompt, model: p.model ?? "" })
+                      setDraft({
+                        id: p.id,
+                        name: p.name,
+                        system_prompt: p.system_prompt,
+                        model: p.model ?? "",
+                        tools: p.tools,
+                        knowledge: p.knowledge,
+                      })
                     }
                   >
                     Edit

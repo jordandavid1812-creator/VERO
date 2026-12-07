@@ -8,6 +8,7 @@ import {
   type Chat,
   type Message,
   type ModelInfo,
+  type PendingApproval,
   type Preset,
   type SearchHit,
   type User,
@@ -15,6 +16,7 @@ import {
 import Markdown from "./Markdown";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
+import ToolSteps, { ApprovalCard } from "./ToolSteps";
 
 type Props = { user: User; onLogout: () => void; onAccountDeleted: () => void };
 
@@ -38,6 +40,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -84,6 +87,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setActiveId(id);
     setActive(detail);
     setMessages(detail.messages);
+    setApprovals([]);
     setModel(detail.model);
   }
 
@@ -92,6 +96,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setActiveId(null);
     setActive(null);
     setMessages([]);
+    setApprovals([]);
     setError(null);
     setSidebarOpen(false);
   }
@@ -158,6 +163,19 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           } else if (ev.event === "error") {
             patchDraft((d) => ({ ...d, status: "error" }));
             setError(ev.data.message);
+          } else if (ev.event === "tool_start") {
+            patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
+          } else if (ev.event === "tool_end") {
+            patchDraft((d) => ({
+              ...d,
+              tool_steps: (d.tool_steps ?? []).map((s) =>
+                s.id === ev.data.id ? { ...s, status: ev.data.status, output: ev.data.output } : s,
+              ),
+            }));
+          } else if (ev.event === "approval") {
+            setApprovals((a) => [...a, ev.data]);
+          } else if (ev.event === "approval_done") {
+            setApprovals((a) => a.filter((x) => x.approval_id !== ev.data.approval_id));
           }
         },
         ctrl.signal,
@@ -174,7 +192,22 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     } finally {
       abortRef.current = null;
       setSending(false);
+      setApprovals([]);
     }
+  }
+
+  async function decideApproval(p: PendingApproval, decision: "allow" | "deny", remember: boolean) {
+    if (!activeId) return;
+    try {
+      await api.decideApproval(activeId, p.approval_id, decision, remember);
+    } catch (err) {
+      // 409: already decided (e.g. timed out). Either way the card is stale.
+      if (!(err instanceof ApiError && err.status === 409)) {
+        setError(err instanceof ApiError ? err.message : "Could not send your decision");
+        return;
+      }
+    }
+    setApprovals((a) => a.filter((x) => x.approval_id !== p.approval_id));
   }
 
   async function renameChat(c: Chat) {
@@ -368,9 +401,18 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   </div>
                 ) : (
                   <div className="max-w-full">
+                    <ToolSteps steps={m.tool_steps ?? []} />
+                    {m.status === "streaming" &&
+                      approvals.map((p) => (
+                        <ApprovalCard
+                          key={p.approval_id}
+                          approval={p}
+                          onDecide={(d, r) => decideApproval(p, d, r)}
+                        />
+                      ))}
                     {m.content ? (
                       <Markdown text={m.content} />
-                    ) : m.status === "streaming" ? (
+                    ) : m.status === "streaming" && approvals.length === 0 ? (
                       <span className="animate-pulse text-zinc-500">Thinking…</span>
                     ) : null}
                     <div className="mt-1 text-xs text-zinc-500">

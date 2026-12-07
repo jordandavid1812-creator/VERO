@@ -11,18 +11,30 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from vero.agent.approvals import ApprovalBroker
+from vero.agent.hooks import HookRegistry, default_hooks
+from vero.agent.permissions import MODES, Mode, Rule
+from vero.agent.runtime import ToolRuntime
+from vero.agent.subagents import subagents_for
+from vero.agent.tools.base import ToolContext
+from vero.agent.tools.registry import tools_for_chat
 from vero.config import Settings
 from vero.db import Database
-from vero.models import Conversation, Message, Preset, utcnow
+from vero.models import Conversation, Message, PermissionRule, Preset, User, utcnow
 from vero.providers.base import (
+    ApprovalDone,
+    ApprovalNeeded,
     ChatRequest,
     ChatTurn,
     StorageScope,
     TextDelta,
+    ToolEnd,
+    ToolStart,
     TurnDone,
     TurnError,
 )
 from vero.providers.registry import ProviderRegistry, UnknownModelError
+from vero.security.redact import redact
 
 log = logging.getLogger("vero.chat")
 
@@ -66,11 +78,32 @@ def get_owned_conversation(db: Session, user_id: str, conversation_id: str) -> C
     return conv
 
 
+def redact_obj(value: Any) -> Any:
+    """Redact secrets in every string inside a JSON-like value."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: redact_obj(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_obj(v) for v in value]
+    return value
+
+
 class ChatService:
-    def __init__(self, db: Database, registry: ProviderRegistry, settings: Settings) -> None:
+    def __init__(
+        self,
+        db: Database,
+        registry: ProviderRegistry,
+        settings: Settings,
+        hooks: HookRegistry | None = None,
+    ) -> None:
         self.db = db
         self.registry = registry
         self.settings = settings
+        self.hooks = hooks or default_hooks()
+        self.broker = ApprovalBroker()
+        # Test seam: extra fields for every ToolContext (e.g. a fake search backend).
+        self.tool_context_overrides: dict[str, Any] = {}
         self._busy: set[str] = set()
         self._titles_pending: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -98,12 +131,18 @@ class ChatService:
             model_id = model_id or conv.model
             provider, local_model = self.registry.resolve(model_id)  # UnknownModelError
             system_prompt: str | None = None
+            preset_tools: list[str] | None = None
             if conv.preset_id:
                 preset = db.scalar(
                     select(Preset).where(Preset.id == conv.preset_id, Preset.user_id == user_id)
                 )
                 if preset and preset.system_prompt.strip():
                     system_prompt = preset.system_prompt
+                if preset:
+                    preset_tools = list(preset.tools or [])
+            runtime = None
+            if getattr(provider, "supports_tools", False):
+                runtime = self._runtime(db, user_id, conv.id, preset_tools)
 
             prior = list(
                 db.scalars(
@@ -156,14 +195,58 @@ class ChatService:
                     max_turns=self.settings.max_turns,
                     max_budget_usd=self.settings.max_budget_usd,
                     scope=StorageScope(user_id, conv.id),
+                    runtime=runtime,
                 ),
             }
+
+    def _runtime(
+        self, db: Session, user_id: str, cid: str, preset_tools: list[str] | None
+    ) -> ToolRuntime | None:
+        s = self.settings
+        tools = tools_for_chat(s, preset_tools)
+        agent_defs: dict[str, tuple[str, str, list[str]]] = {}
+        if s.enable_subagents:
+            for spec, sub_tools in subagents_for(set(tools)):
+                agent_defs[spec.name] = (spec.description, spec.prompt, sub_tools)
+        if not tools and not agent_defs:
+            return None
+        user = db.get(User, user_id)
+        mode: Mode = "ask"
+        if user is not None and user.permission_mode in MODES:
+            mode = user.permission_mode
+        rules = [
+            Rule(effect=r.effect, tool=r.tool, domain=r.domain)  # type: ignore[arg-type]
+            for r in db.scalars(select(PermissionRule).where(PermissionRule.user_id == user_id))
+        ]
+        ctx = ToolContext(
+            user_id=user_id,
+            conversation_id=cid,
+            db=self.db,
+            settings=s,
+            **self.tool_context_overrides,
+        )
+        rt = ToolRuntime(
+            ctx,
+            tools,
+            mode=mode,
+            rules=rules,
+            hooks=self.hooks,
+            broker=self.broker,
+            approval_timeout=s.approval_timeout_seconds,
+            max_output_chars=s.tool_output_max_chars,
+            subagents={k: v[2] for k, v in agent_defs.items()},
+        )
+        rt.agent_defs = agent_defs  # type: ignore[attr-defined]
+        return rt
 
     async def _stream(self, user_id: str, prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         cid: str = prep["conversation_id"]
         request: ChatRequest = prep["request"]
         provider = prep["provider"]
         parts: list[str] = []
+        steps: list[dict[str, Any]] = []
+        prep["steps"] = steps
+        by_id: dict[str, dict[str, Any]] = {}
         finished = False
         try:
             yield {
@@ -181,6 +264,40 @@ class ChatService:
                     if isinstance(ev, TextDelta):
                         parts.append(ev.text)
                         yield {"event": "delta", "data": {"text": ev.text}}
+                    elif isinstance(ev, ToolStart):
+                        step = {
+                            "id": ev.id,
+                            "name": ev.name,
+                            "input": redact_obj(ev.input),
+                            "parent": ev.parent,
+                            "status": "running",
+                            "output": None,
+                        }
+                        steps.append(step)
+                        by_id[ev.id] = step
+                        yield {"event": "tool_start", "data": step}
+                    elif isinstance(ev, ToolEnd):
+                        step = by_id.get(ev.id) or {"id": ev.id, "name": "?", "input": {}}
+                        step.update(status="error" if ev.is_error else "done", output=ev.output)
+                        yield {
+                            "event": "tool_end",
+                            "data": {"id": ev.id, "status": step["status"], "output": ev.output},
+                        }
+                    elif isinstance(ev, ApprovalNeeded):
+                        yield {
+                            "event": "approval",
+                            "data": {
+                                "approval_id": ev.approval_id,
+                                "tool": ev.tool,
+                                "input": redact_obj(ev.input),
+                                "tool_use_id": ev.tool_use_id,
+                            },
+                        }
+                    elif isinstance(ev, ApprovalDone):
+                        yield {
+                            "event": "approval_done",
+                            "data": {"approval_id": ev.approval_id, "decision": ev.decision},
+                        }
                     elif isinstance(ev, TurnDone):
                         msg_id, total = self._save_reply(
                             user_id,
@@ -205,7 +322,7 @@ class ChatService:
                             )
                         return
                     elif isinstance(ev, TurnError):
-                        if attempt_resume and not parts:
+                        if attempt_resume and not parts and not steps:
                             # Stored SDK session unusable (e.g. data dir reset):
                             # start a fresh session with the history inlined.
                             log.info("resume failed for %s; retrying without resume", cid)
@@ -230,6 +347,8 @@ class ChatService:
                     self._save_reply(user_id, prep, "".join(parts), "stopped", None, None)
                 except Exception:
                     log.exception("failed to save stopped reply for %s", cid)
+            # Any approval still waiting belongs to a turn that is over: deny it.
+            self.broker.cancel_conversation(cid)
             self._busy.discard(cid)
 
     def _save_reply(
@@ -252,6 +371,7 @@ class ChatService:
                 model=prep["model_id"],
                 status=status,
                 cost_usd=cost,
+                tool_steps=list(prep.get("steps") or []),
             )
             db.add(msg)
             if cost:

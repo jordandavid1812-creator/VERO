@@ -4,6 +4,8 @@ VERO_ENABLE_FAKE_PROVIDER=true; never registered otherwise."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 from collections.abc import AsyncIterator
 
 from vero.providers.base import (
@@ -25,6 +27,7 @@ MARKDOWN_REPLY = (
 
 class FakeProvider:
     name = "fake"
+    supports_tools = True
 
     def __init__(self, delay: float = 0.0) -> None:
         self.delay = delay
@@ -35,12 +38,17 @@ class FakeProvider:
             ModelInfo(id="fake:echo", provider="fake", model="echo", label="Fake echo (test)"),
             ModelInfo(id="fake:markdown", provider="fake", model="markdown", label="Fake markdown"),
             ModelInfo(id="fake:error", provider="fake", model="error", label="Fake error"),
+            ModelInfo(id="fake:tools", provider="fake", model="tools", label="Fake tools (test)"),
         ]
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
         self.requests.append(request)
         if request.model == "error":
             yield TurnError("Fake provider error.")
+            return
+        if request.model == "tools":
+            async for ev in self._tools(request):
+                yield ev
             return
         reply = (
             MARKDOWN_REPLY
@@ -52,6 +60,48 @@ class FakeProvider:
                 await asyncio.sleep(self.delay)
             yield TextDelta(reply[i : i + 8])
         yield TurnDone(text=reply, cost_usd=0.001, session_id=f"fake-session-{len(self.requests)}")
+
+    async def _tools(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
+        """Lines of the form `tool: <name> <json args>` are executed in order through the
+        real ToolRuntime (permissions, approvals, hooks), then the results are echoed."""
+        rt = request.runtime
+        calls = []
+        for line in request.user_message.splitlines():
+            if line.startswith("tool:"):
+                name, _, raw = line[5:].strip().partition(" ")
+                try:
+                    calls.append((name, json.loads(raw or "{}")))
+                except ValueError:
+                    calls.append((name, {"_unparsed": raw}))
+        if rt is None or not calls:
+            reply = "No tools were called."
+            yield TextDelta(reply)
+            yield TurnDone(text=reply, cost_usd=0.0)
+            return
+        queue: asyncio.Queue[ProviderEvent | None] = asyncio.Queue()
+        rt.bind(queue.put_nowait)
+        results: list[str] = []
+
+        async def run() -> None:
+            try:
+                for i, (name, args) in enumerate(calls):
+                    out, err = await rt.call(name, args, f"fake_tool_{i}")
+                    results.append(f"{name}: {'ERROR ' if err else ''}{out}")
+            finally:
+                queue.put_nowait(None)
+
+        task = asyncio.create_task(run())
+        try:
+            while (ev := await queue.get()) is not None:
+                yield ev
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        reply = "Tool results:\n\n" + "\n\n".join(results)
+        yield TextDelta(reply)
+        yield TurnDone(text=reply, cost_usd=0.0)
 
     async def complete(
         self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None

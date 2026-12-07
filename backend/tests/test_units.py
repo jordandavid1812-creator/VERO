@@ -125,3 +125,18 @@ async def test_disconnect_saves_partial_reply_as_stopped(app: FastAPI) -> None:
     assert [m.status for m in msgs] == ["complete", "stopped"]
     assert msgs[1].content == "Echo: a "
     assert cid not in app.state.chat._busy
+
+
+def test_migrations_keep_search_triggers(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Later migrations must not rebuild `messages` and silently drop the FTS triggers."""
+    from sqlalchemy import create_engine, text
+
+    from vero.migrate import upgrade_to_head
+
+    url = f"sqlite:///{(tmp_path / 'm.db').as_posix()}"
+    upgrade_to_head(url)
+    with create_engine(url).connect() as c:
+        names = {
+            r[0] for r in c.execute(text("SELECT name FROM sqlite_master WHERE type='trigger'"))
+        }
+    assert {"messages_ai", "messages_ad", "messages_au"} <= names

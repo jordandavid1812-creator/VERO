@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
-from vero.api import account, admin, auth, chats, models_api, presets
+from vero.api import account, admin, auth, chats, models_api, presets, tools_api
 from vero.config import Settings, get_settings
 from vero.db import Database
 from vero.migrate import upgrade_to_head
@@ -74,6 +74,7 @@ def create_app(
     app.include_router(chats.router)
     app.include_router(presets.router)
     app.include_router(models_api.router)
+    app.include_router(tools_api.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

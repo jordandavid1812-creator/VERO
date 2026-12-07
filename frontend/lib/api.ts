@@ -45,7 +45,37 @@ export type Message = {
   model: string | null;
   status: "complete" | "error" | "stopped" | "streaming";
   cost_usd: number | null;
+  tool_steps?: ToolStep[];
   created_at: string;
+};
+export type ToolStep = {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  parent: string | null;
+  status: "running" | "done" | "error";
+  output: string | null;
+};
+export type PendingApproval = {
+  approval_id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  tool_use_id: string | null;
+};
+export type PermissionMode = "read_only" | "ask" | "trusted";
+export type ToolInfo = { name: string; description: string; risk: "safe" | "web" | "write" | "exec" };
+export type PermissionRule = {
+  id: string;
+  effect: "allow" | "deny" | "ask";
+  tool: string;
+  domain: string | null;
+  created_at: string;
+};
+export type ToolSettings = {
+  mode: PermissionMode;
+  tools: ToolInfo[];
+  rules: PermissionRule[];
+  subagents: string[];
 };
 export type ChatDetail = Chat & { messages: Message[] };
 export type Preset = {
@@ -162,6 +192,13 @@ export const api = {
   updatePreset: (id: string, body: Partial<Omit<Preset, "id" | "updated_at">>) =>
     request<Preset>("PATCH", `/api/presets/${id}`, body),
   deletePreset: (id: string) => request<void>("DELETE", `/api/presets/${id}`),
+  toolSettings: () => request<ToolSettings>("GET", "/api/tools"),
+  setMode: (mode: PermissionMode) => request<void>("PUT", "/api/tools/mode", { mode }),
+  addRule: (body: { effect: PermissionRule["effect"]; tool: string; domain?: string | null }) =>
+    request<PermissionRule>("POST", "/api/tools/rules", body),
+  deleteRule: (id: string) => request<void>("DELETE", `/api/tools/rules/${id}`),
+  decideApproval: (chatId: string, approvalId: string, decision: "allow" | "deny", remember = false) =>
+    request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };
 
 /** POST the export request and save the JSON file the API returns. */
@@ -186,7 +223,11 @@ export type StreamEvent =
   | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string } }
   | { event: "delta"; data: { text: string } }
   | { event: "done"; data: { message_id: number; cost_usd: number | null; total_cost_usd: number } }
-  | { event: "error"; data: { message: string } };
+  | { event: "error"; data: { message: string } }
+  | { event: "tool_start"; data: ToolStep }
+  | { event: "tool_end"; data: { id: string; status: "done" | "error"; output: string | null } }
+  | { event: "approval"; data: PendingApproval }
+  | { event: "approval_done"; data: { approval_id: string; decision: string } };
 
 /** POST a message and parse the text/event-stream reply incrementally. */
 export async function streamMessage(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,8 @@ class ChatRequest:
     max_turns: int = 8
     max_budget_usd: float = 0.5
     scope: StorageScope | None = None
+    # Tool runtime for this turn (None: no tools). Typed loosely to avoid an import cycle.
+    runtime: Any = None
 
 
 @dataclass(frozen=True)
@@ -61,7 +63,38 @@ class TurnError:
     message: str  # safe to show the user (already redacted)
 
 
-ProviderEvent = TextDelta | TurnDone | TurnError
+@dataclass(frozen=True)
+class ToolStart:
+    id: str
+    name: str
+    input: dict[str, Any]
+    parent: str | None = None  # tool_use id of the subagent call this belongs to
+
+
+@dataclass(frozen=True)
+class ToolEnd:
+    id: str
+    output: str  # preview for the UI (already redacted)
+    is_error: bool = False
+
+
+@dataclass(frozen=True)
+class ApprovalNeeded:
+    approval_id: str
+    tool: str
+    input: dict[str, Any]
+    tool_use_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ApprovalDone:
+    approval_id: str
+    decision: str  # allow | deny | timeout
+
+
+ProviderEvent = (
+    TextDelta | TurnDone | TurnError | ToolStart | ToolEnd | ApprovalNeeded | ApprovalDone
+)
 
 
 @dataclass(frozen=True)
