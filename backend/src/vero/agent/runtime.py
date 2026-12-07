@@ -24,7 +24,7 @@ from pydantic import ValidationError
 
 from vero.agent.approvals import ApprovalBroker
 from vero.agent.hooks import HookRegistry
-from vero.agent.permissions import Mode, Rule, evaluate
+from vero.agent.permissions import Decision, Mode, Rule, evaluate
 from vero.agent.tools.base import ToolContext, ToolError, ToolSpec
 from vero.providers.base import ApprovalDone, ApprovalNeeded, ProviderEvent, ToolEnd, ToolStart
 from vero.security.redact import redact
@@ -81,6 +81,8 @@ class ToolRuntime:
         self.max_output_chars = max_output_chars
         self.subagents = subagents or {}
         self._authorized: Counter[str] = Counter()
+        # Set once outside content (web pages, documents, attachments) entered this turn.
+        self.tainted = False
         self._sink: Callable[[ProviderEvent], None] | None = None
 
     # -- events ----------------------------------------------------------------------
@@ -126,6 +128,11 @@ class ToolRuntime:
         d = evaluate(
             tool, spec.risk, args, mode=self.mode, rules=self.rules, hook_effects=hook_effects
         )
+        if d.effect == "allow" and d.source == "mode" and spec.risk == "web" and self.tainted:
+            # Untrusted text could be steering the model to send this conversation out
+            # through a URL. A blanket "trusted" mode is not enough; ask. An explicit
+            # allow rule (e.g. for one domain) still applies.
+            d = Decision("ask", "taint", "outside content is in this conversation")
         if d.effect == "deny":
             self._audit("tool.denied", tool, args, source=d.source)
             return False, f"Not allowed: {d.reason or 'blocked by your permission settings'}."
@@ -191,6 +198,8 @@ class ToolRuntime:
         out = await self.hooks.run_post_tool(tool, args, out)
         if len(out) > self.max_output_chars:
             out = out[: self.max_output_chars] + "\n[output truncated]"
+        if spec.external_content and not is_error:
+            self.tainted = True
         if spec.untrusted_output and not is_error:
             out = wrap_untrusted(tool, out)
         return out, is_error

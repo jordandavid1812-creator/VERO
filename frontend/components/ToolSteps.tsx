@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   notes_update: "Updated a note",
   notes_delete: "Deleted a note",
   todo_list: "Checked to-dos",
+  knowledge_search: "Searched your documents",
   todo_add: "Added a to-do",
   todo_complete: "Completed a to-do",
   todo_delete: "Deleted a to-do",

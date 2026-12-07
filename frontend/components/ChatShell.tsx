@@ -1,12 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   api,
   ApiError,
   streamMessage,
+  fileUrl,
+  uploadFile,
   type Chat,
+  type Doc,
   type Message,
+  type Passage,
   type ModelInfo,
   type PendingApproval,
   type Preset,
@@ -14,6 +26,7 @@ import {
   type User,
 } from "@/lib/api";
 import Markdown from "./Markdown";
+import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
@@ -69,6 +82,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  // Files attached to the message being written (uploaded to the chat already).
+  const [pending, setPending] = useState<Doc[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [passage, setPassage] = useState<Passage | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const [announce, setAnnounce] = useState("");
   const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
@@ -164,6 +184,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setActive(detail);
     setMessages(detail.messages);
     setApprovals([]);
+    setPending([]);
     setModel(detail.model);
   }
 
@@ -173,6 +194,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setActive(null);
     setMessages([]);
     setApprovals([]);
+    setPending([]);
     setError(null);
     setSidebarOpen(false);
   }
@@ -195,29 +217,98 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
+  async function ensureChat(): Promise<string> {
+    if (activeId) return activeId;
+    const chat = await api.createChat({ model, ...(presetId ? { preset_id: presetId } : {}) });
+    setActiveId(chat.id);
+    setActive(chat);
+    void loadChats();
+    return chat.id;
+  }
+
+  async function attachFiles(files: FileList | File[]) {
+    const list = Array.from(files).slice(0, 10);
+    if (!list.length) return;
+    setError(null);
+    let chatId: string;
+    try {
+      chatId = await ensureChat();
+    } catch (err) {
+      setError(errText(err));
+      return;
+    }
+    setUploading((n) => n + list.length);
+    const failures: string[] = [];
+    for (const f of list) {
+      try {
+        const doc = await uploadFile({ chatId }, f);
+        setPending((p) => [...p, doc]);
+      } catch (err) {
+        failures.push(`${f.name}: ${errText(err)}`);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+    if (failures.length) setError(failures.join(" · "));
+  }
+
+  // Refresh attachments that are still being read.
+  const reading = pending.some((d) => d.status === "processing");
+  const pendingRef = useRef<Doc[]>([]);
+  useEffect(() => {
+    pendingRef.current = pending;
+  });
+  useEffect(() => {
+    if (!reading) return;
+    const t = setInterval(() => {
+      for (const d of pendingRef.current.filter((x) => x.status === "processing")) {
+        api
+          .document(d.id)
+          .then((fresh) => setPending((p) => p.map((x) => (x.id === fresh.id ? fresh : x))))
+          .catch(() => undefined);
+      }
+    }, 1200);
+    return () => clearInterval(t);
+  }, [reading]);
+
+  async function removePending(d: Doc) {
+    setPending((p) => p.filter((x) => x.id !== d.id));
+    await api.deleteDocument(d.id).catch(() => undefined);
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragOver(false);
+    if (e.dataTransfer.files.length) void attachFiles(e.dataTransfer.files);
+  }
+
+  async function openPassage(chunkId: number) {
+    try {
+      setPassage(await api.passage(chunkId));
+    } catch (err) {
+      setError(errText(err));
+    }
+  }
+
   async function send(e?: FormEvent) {
     e?.preventDefault();
     const content = input.trim();
-    if (!content || sending) return;
+    if (!content || sending || reading || uploading) return;
     setError(null);
     setSending(true);
-    let chatId = activeId;
-    let isNew = false;
+    const isNew = messages.length === 0;
+    const files = pending.filter((d) => d.status === "ready");
     try {
-      if (!chatId) {
-        const chat = await api.createChat({ model, ...(presetId ? { preset_id: presetId } : {}) });
-        chatId = chat.id;
-        isNew = true;
-        setActiveId(chat.id);
-        setActive(chat);
-      }
+      const chatId = await ensureChat();
       setInput("");
+      setPending([]);
       setFollowing(true);
       setAnnounce("");
       const now = new Date().toISOString();
       const userMsg: Message = {
         id: -Date.now(), seq: 0, role: "user", content, model, status: "complete",
         cost_usd: null, created_at: now,
+        attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
       };
       const draft: Message = {
         id: -Date.now() - 1, seq: 0, role: "assistant", content: "", model,
@@ -236,7 +327,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         (ev) => {
           if (ev.event === "delta") patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
           else if (ev.event === "done") {
-            patchDraft((d) => ({ ...d, id: ev.data.message_id, status: "complete", cost_usd: ev.data.cost_usd }));
+            patchDraft((d) => ({
+              ...d,
+              id: ev.data.message_id,
+              status: "complete",
+              cost_usd: ev.data.cost_usd,
+              sources: ev.data.sources ?? [],
+            }));
             setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
             setAnnounce("Vero has replied.");
           } else if (ev.event === "error") {
@@ -260,6 +357,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           }
         },
         ctrl.signal,
+        files.map((d) => d.id),
       );
       await loadChats();
       if (isNew) void pollTitle(chatId);
@@ -347,6 +445,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             className="rounded-lg border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700"
           >
             Presets
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setKnowledgeOpen(true);
+            }}
+            className="rounded-lg border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700"
+          >
+            Knowledge
           </button>
         </div>
         <div className="px-3 pb-2">
@@ -514,8 +621,28 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               <article key={m.id} data-role={m.role} data-status={m.status} className="group/msg flex flex-col">
                 <h3 className="sr-only">{m.role === "user" ? "You said" : "Vero said"}</h3>
                 {m.role === "user" ? (
-                  <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl bg-blue-600 px-4 py-2 text-white">
-                    {m.content}
+                  <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1">
+                    {(m.attachments ?? []).length > 0 && (
+                      <ul aria-label="Attached files" className="flex flex-wrap justify-end gap-1">
+                        {(m.attachments ?? []).map((a) => (
+                          <li key={a.id}>
+                            {a.kind === "image" ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={fileUrl(a.id)}
+                                alt={a.name}
+                                className="h-20 max-w-40 rounded-lg border border-zinc-200 object-cover dark:border-zinc-700"
+                              />
+                            ) : (
+                              <span className="inline-block rounded-lg border border-zinc-300 px-2 py-1 text-xs dark:border-zinc-700">
+                                📄 {a.name}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="whitespace-pre-wrap rounded-2xl bg-blue-600 px-4 py-2 text-white">{m.content}</div>
                   </div>
                 ) : (
                   <div className="max-w-full">
@@ -533,6 +660,25 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                     ) : m.status === "streaming" && approvals.length === 0 ? (
                       <span className="animate-pulse text-zinc-500">Thinking…</span>
                     ) : null}
+                    {(m.sources ?? []).length > 0 && (
+                      <div className="mt-2">
+                        <div className="mb-1 text-xs font-medium text-zinc-500">Sources</div>
+                        <ul aria-label="Sources" className="flex flex-wrap gap-1">
+                          {(m.sources ?? []).map((src) => (
+                            <li key={src.chunk_id}>
+                              <button
+                                type="button"
+                                onClick={() => void openPassage(src.chunk_id)}
+                                className="min-h-6 rounded-lg border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                              >
+                                [S{src.n}] {src.document_name}
+                                {src.page ? ` · p. ${src.page}` : ""}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-zinc-500">
                       {m.content && m.status !== "streaming" && <CopyButton text={m.content} />}
                       {modelLabel(m.model)}
@@ -570,8 +716,66 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           </p>
         )}
 
-        <form onSubmit={send} className="mx-auto w-full max-w-3xl p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <div className="flex items-end gap-2 rounded-2xl border border-zinc-300 p-2 dark:border-zinc-700">
+        <form
+          onSubmit={send}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={onDrop}
+          className="mx-auto w-full max-w-3xl p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        >
+          {(pending.length > 0 || uploading > 0) && (
+            <ul aria-label="Files to send" className="mb-2 flex flex-wrap gap-2">
+              {pending.map((d) => (
+                <li
+                  key={d.id}
+                  data-testid="pending-file"
+                  data-status={d.status}
+                  className="flex items-center gap-2 rounded-lg border border-zinc-300 px-2 py-1 text-xs dark:border-zinc-700"
+                >
+                  <span className="max-w-40 truncate">{d.name}</span>
+                  <DocStatus doc={d} />
+                  <button
+                    type="button"
+                    aria-label={`Remove ${d.name}`}
+                    onClick={() => void removePending(d)}
+                    className="min-h-6 min-w-6 text-zinc-500"
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+              {uploading > 0 && <li className="animate-pulse text-xs text-zinc-500">Uploading…</li>}
+            </ul>
+          )}
+          <div
+            className={`flex items-end gap-2 rounded-2xl border p-2 ${
+              dragOver ? "border-blue-500 bg-blue-50 dark:bg-blue-950/30" : "border-zinc-300 dark:border-zinc-700"
+            }`}
+          >
+            <button
+              type="button"
+              aria-label="Attach files"
+              title="Attach files or images"
+              onClick={() => fileRef.current?.click()}
+              className="min-h-10 min-w-10 rounded-xl text-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              📎
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              aria-label="Attach files input"
+              accept=".pdf,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.log,.yaml,.yml,.html,.htm,.png,.jpg,.jpeg,.gif,.webp"
+              onChange={(e) => {
+                if (e.target.files?.length) void attachFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
             <textarea
               ref={composerRef}
               aria-label="Message"
@@ -595,7 +799,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             ) : (
               <button
                 type="submit"
-                disabled={!input.trim() || !model}
+                disabled={!input.trim() || !model || reading || uploading > 0}
+                title={reading || uploading > 0 ? "Wait until your files are ready" : undefined}
                 className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
               >
                 Send
@@ -612,6 +817,23 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           onClose={() => setPresetsOpen(false)}
           onChanged={loadPresets}
         />
+      )}
+      {knowledgeOpen && <KnowledgePanel onClose={() => setKnowledgeOpen(false)} />}
+      {passage && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-label="Source passage">
+          <div className="max-h-[85%] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-5 dark:bg-zinc-900 sm:rounded-2xl">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <h2 className="font-semibold">
+                {passage.document_name}
+                {passage.page ? <span className="font-normal text-zinc-500"> · page {passage.page}</span> : null}
+              </h2>
+              <button onClick={() => setPassage(null)} aria-label="Close passage" className="px-2 text-zinc-500">
+                ✕
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed">{passage.text}</p>
+          </div>
+        </div>
       )}
       {settingsOpen && (
         <SettingsPanel user={user} onClose={() => setSettingsOpen(false)} onAccountDeleted={onAccountDeleted} />

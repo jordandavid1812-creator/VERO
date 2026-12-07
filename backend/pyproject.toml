@@ -9,10 +9,13 @@ dependencies = [
     "argon2-cffi>=23.1",
     "claude-agent-sdk>=0.2.190",
     "cryptography>=44",
+    "defusedxml>=0.7.1",
     "fastapi>=0.115",
     "httpx>=0.28",
+    "numpy>=2.5.5",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    "pypdf>=7.3.0",
     "sqlalchemy>=2.0.36",
     "uvicorn[standard]>=0.32",
 ]
@@ -63,4 +66,5 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
+    "types-defusedxml>=0.7.0.20260504",
 ]

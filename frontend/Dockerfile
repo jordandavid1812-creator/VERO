@@ -11,6 +11,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Rewrites are fixed at build time in standalone output: point /api at the api service.
 ARG VERO_API_INTERNAL_URL=http://api:8000
 ENV VERO_API_INTERNAL_URL=$VERO_API_INTERNAL_URL
+# The proxy buffers uploads up to this size (fixed at build time); match the API limit.
+ARG VERO_UPLOAD_MAX_BYTES=25000000
+ENV VERO_UPLOAD_MAX_BYTES=$VERO_UPLOAD_MAX_BYTES
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

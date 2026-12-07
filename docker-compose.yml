@@ -21,7 +21,10 @@ services:
     restart: unless-stopped
 
   web:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VERO_UPLOAD_MAX_BYTES: ${VERO_UPLOAD_MAX_BYTES:-25000000}
     depends_on:
       api:
         condition: service_healthy

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import shutil
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,7 +12,16 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from vero.config import Settings
-from vero.models import AuditLog, Conversation, Message, Preset, User
+from vero.models import (
+    AuditLog,
+    Chunk,
+    Conversation,
+    Document,
+    KnowledgeBase,
+    Message,
+    Preset,
+    User,
+)
 from vero.security import totp
 from vero.security.crypto import DecryptionError, SecretBox
 from vero.services.transcripts import purge_user
@@ -19,7 +29,7 @@ from vero.services.transcripts import purge_user
 log = logging.getLogger("vero.accounts")
 
 EXPORT_FORMAT = "vero-export"
-EXPORT_VERSION = 1
+EXPORT_VERSION = 2
 
 
 def totp_enabled(user: User) -> bool:
@@ -85,9 +95,23 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "model": m.model,
                 "status": m.status,
                 "cost_usd": m.cost_usd,
+                "attachments": m.attachments or [],
+                "sources": m.sources or [],
                 "created_at": _iso(m.created_at),
             }
         )
+    kbs = list(
+        db.scalars(
+            select(KnowledgeBase)
+            .where(KnowledgeBase.user_id == user.id)
+            .order_by(KnowledgeBase.created_at)
+        )
+    )
+    docs = list(
+        db.scalars(
+            select(Document).where(Document.user_id == user.id).order_by(Document.created_at)
+        )
+    )
     audit = db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id))
     return {
         "format": EXPORT_FORMAT,
@@ -126,6 +150,35 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             }
             for c in convs
         ],
+        "knowledge_bases": [
+            {
+                "id": k.id,
+                "name": k.name,
+                "description": k.description,
+                "created_at": _iso(k.created_at),
+            }
+            for k in kbs
+        ],
+        # Extracted text is included; original files are not (download them in the app).
+        "documents": [
+            {
+                "id": d.id,
+                "name": d.name,
+                "kind": d.kind,
+                "knowledge_base_id": d.knowledge_base_id,
+                "conversation_id": d.conversation_id,
+                "size_bytes": d.size_bytes,
+                "sha256": d.sha256,
+                "status": d.status,
+                "created_at": _iso(d.created_at),
+                "text": "\n\n".join(
+                    db.scalars(
+                        select(Chunk.text).where(Chunk.document_id == d.id).order_by(Chunk.ord)
+                    )
+                ),
+            }
+            for d in docs
+        ],
         "audit_log": [
             {"action": a.action, "detail": a.detail, "created_at": _iso(a.created_at)}
             for a in audit
@@ -146,6 +199,10 @@ def delete_user(db: Session, settings: Settings, user: User) -> None:
     db.delete(user)
     db.commit()
     purge_user(settings.claude_home, settings.claude_cwd, uid)
+    # Uploaded files (rows went by cascade above).
+    uploads = (settings.uploads_dir / uid).resolve()
+    if uploads.parent == settings.uploads_dir and uploads.is_dir():
+        shutil.rmtree(uploads, ignore_errors=True)
 
 
 def issue_setup_token(settings: Settings) -> str:

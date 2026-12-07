@@ -32,6 +32,15 @@ class StorageScope:
 
 
 @dataclass
+class ImageInput:
+    """An image attached to the user's message (bytes already validated by type)."""
+
+    name: str
+    media_type: str
+    data: bytes
+
+
+@dataclass
 class ChatRequest:
     model: str  # provider-local model name
     system_prompt: str | None
@@ -43,6 +52,7 @@ class ChatRequest:
     scope: StorageScope | None = None
     # Tool runtime for this turn (None: no tools). Typed loosely to avoid an import cycle.
     runtime: Any = None
+    images: list[ImageInput] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

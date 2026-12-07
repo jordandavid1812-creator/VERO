@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, type ModelInfo, type Preset, type ToolInfo } from "@/lib/api";
+import { api, ApiError, type KnowledgeBase, type ModelInfo, type Preset, type ToolInfo } from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
 
 type Props = {
@@ -18,8 +18,10 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [available, setAvailable] = useState<ToolInfo[]>([]);
+  const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   useEffect(() => {
     api.toolSettings().then((t) => setAvailable(t.tools)).catch(() => setAvailable([]));
+    api.knowledgeBases().then(setKbs).catch(() => setKbs([]));
   }, []);
 
   async function save(e: FormEvent) {
@@ -62,7 +64,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
           </button>
         </div>
         <p className="mb-4 text-sm text-zinc-500">
-          A preset bundles a system prompt, a model and the tools it may use.
+          A preset bundles a system prompt, a model, the tools it may use and the knowledge it searches.
         </p>
 
         {draft ? (
@@ -120,6 +122,33 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
                         }
                       />
                       {toolLabel(t.name)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            {kbs.length > 0 && (
+              <fieldset className="space-y-1">
+                <legend className="text-sm font-medium">Knowledge</legend>
+                <p className="text-xs text-zinc-500">
+                  Leave all unticked to search all your knowledge bases. Ticking some limits this preset to those.
+                </p>
+                <div className="grid grid-cols-2 gap-1">
+                  {kbs.map((k) => (
+                    <label key={k.id} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={draft.knowledge.includes(k.id)}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            knowledge: e.target.checked
+                              ? [...draft.knowledge, k.id]
+                              : draft.knowledge.filter((x) => x !== k.id),
+                          })
+                        }
+                      />
+                      <span className="truncate">{k.name}</span>
                     </label>
                   ))}
                 </div>

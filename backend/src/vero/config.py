@@ -101,6 +101,27 @@ class Settings(BaseSettings):
     shell_memory: str = Field(default="512m", pattern=r"^[0-9]+[kmg]$")
     shell_cpus: str = Field(default="1", pattern=r"^[0-9]+(\.[0-9]+)?$")
 
+    # -- knowledge (M3) ----------------------------------------------------------------
+    upload_max_bytes: int = Field(default=25_000_000, ge=10_000, le=200_000_000)
+    # Total stored upload bytes per user.
+    user_storage_quota_bytes: int = Field(default=1_000_000_000, ge=1_000_000)
+    parse_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    # Characters of extracted text kept per document.
+    max_document_chars: int = Field(default=5_000_000, ge=10_000, le=50_000_000)
+    # Attached files up to this many characters (in total) go straight into the
+    # message; larger ones are searched with knowledge_search instead.
+    inline_attachment_chars: int = Field(default=60_000, ge=0, le=500_000)
+    # Optional vector search. "none" = keyword (BM25) search only. "openai_compat"
+    # works with any /v1/embeddings endpoint (OpenAI, Voyage, Ollama, LM Studio...).
+    embedding_provider: Literal["none", "openai_compat"] = "none"
+    embedding_base_url: str | None = Field(default=None, pattern=r"^https?://")
+    embedding_model: str | None = Field(default=None, max_length=200)
+    embedding_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EMBEDDING_API_KEY", "VERO_EMBEDDING_API_KEY"),
+    )
+    embedding_batch_size: int = Field(default=32, ge=1, le=512)
+
     log_level: str = "INFO"
 
     @field_validator("fetch_deny_domains", mode="before")
@@ -129,6 +150,18 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite:///{(self.data_dir / 'vero.db').resolve().as_posix()}"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return (self.data_dir / "uploads").resolve()
+
+    @property
+    def embeddings_enabled(self) -> bool:
+        return (
+            self.embedding_provider == "openai_compat"
+            and bool(self.embedding_base_url)
+            and bool(self.embedding_model)
+        )
 
     @property
     def claude_home(self) -> Path:

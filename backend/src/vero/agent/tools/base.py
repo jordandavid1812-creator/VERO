@@ -58,6 +58,9 @@ class ToolSpec:
     # Output that can carry third-party or previously stored text is wrapped as
     # untrusted content before the model sees it.
     untrusted_output: bool = True
+    # Output comes from outside the user's own data (web pages, uploaded documents).
+    # Once such content is in a turn, outbound web calls need approval (see runtime).
+    external_content: bool = False
 
     def input_schema(self) -> dict[str, Any]:
         schema = self.args.model_json_schema()

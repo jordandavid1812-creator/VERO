@@ -100,6 +100,7 @@ WEB_SEARCH = ToolSpec(
     SearchArgs,
     "web",
     _search,
+    external_content=True,
 )
 WEB_FETCH = ToolSpec(
     "web_fetch",
@@ -107,4 +108,5 @@ WEB_FETCH = ToolSpec(
     FetchArgs,
     "web",
     _fetch,
+    external_content=True,
 )

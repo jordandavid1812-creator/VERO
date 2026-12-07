@@ -5,6 +5,7 @@ Tool calling for these models arrives in M2; M1 is streaming chat only.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -70,9 +71,23 @@ class OpenAICompatProvider:
 
     @staticmethod
     def _messages(req: ChatRequest) -> list[dict[str, str]]:
-        msgs = [{"role": "system", "content": req.system_prompt or DEFAULT_SYSTEM_PROMPT}]
+        msgs: list[dict[str, Any]] = [
+            {"role": "system", "content": req.system_prompt or DEFAULT_SYSTEM_PROMPT}
+        ]
         msgs += [{"role": t.role, "content": t.content} for t in req.history]
-        msgs.append({"role": "user", "content": req.user_message})
+        if req.images:
+            parts: list[dict[str, Any]] = [{"type": "text", "text": req.user_message}]
+            for img in req.images:
+                data = base64.b64encode(img.data).decode("ascii")
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{img.media_type};base64,{data}"},
+                    }
+                )
+            msgs.append({"role": "user", "content": parts})
+        else:
+            msgs.append({"role": "user", "content": req.user_message})
         return msgs
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:

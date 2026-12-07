@@ -46,7 +46,51 @@ export type Message = {
   status: "complete" | "error" | "stopped" | "streaming";
   cost_usd: number | null;
   tool_steps?: ToolStep[];
+  attachments?: AttachmentRef[];
+  sources?: Source[];
   created_at: string;
+};
+export type AttachmentRef = { id: string; name: string; kind: string };
+export type Source = {
+  n: number;
+  chunk_id: number;
+  document_id: string;
+  document_name: string;
+  page: number | null;
+};
+export type KnowledgeBase = {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  documents: number;
+};
+export type Doc = {
+  id: string;
+  name: string;
+  kind: string;
+  size_bytes: number;
+  status: "processing" | "ready" | "failed";
+  error: string | null;
+  chars: number;
+  pages: number | null;
+  knowledge_base_id: string | null;
+  conversation_id: string | null;
+  created_at: string;
+};
+export type Passage = {
+  chunk_id: number;
+  document_id: string;
+  document_name: string;
+  page: number | null;
+  text: string;
+};
+export type Storage = {
+  used_bytes: number;
+  quota_bytes: number;
+  upload_max_bytes: number;
+  accepted: string[];
+  vector_search: boolean;
 };
 export type ToolStep = {
   id: string;
@@ -198,9 +242,36 @@ export const api = {
   addRule: (body: { effect: PermissionRule["effect"]; tool: string; domain?: string | null }) =>
     request<PermissionRule>("POST", "/api/tools/rules", body),
   deleteRule: (id: string) => request<void>("DELETE", `/api/tools/rules/${id}`),
+  storage: () => request<Storage>("GET", "/api/knowledge/storage"),
+  knowledgeBases: () => request<KnowledgeBase[]>("GET", "/api/knowledge"),
+  createKnowledgeBase: (name: string, description = "") =>
+    request<KnowledgeBase>("POST", "/api/knowledge", { name, description }),
+  patchKnowledgeBase: (id: string, body: { name?: string; description?: string }) =>
+    request<KnowledgeBase>("PATCH", `/api/knowledge/${id}`, body),
+  deleteKnowledgeBase: (id: string) => request<void>("DELETE", `/api/knowledge/${id}`),
+  documents: (kbId: string) => request<Doc[]>("GET", `/api/knowledge/${kbId}/documents`),
+  document: (id: string) => request<Doc>("GET", `/api/documents/${id}`),
+  deleteDocument: (id: string) => request<void>("DELETE", `/api/documents/${id}`),
+  passage: (chunkId: number) => request<Passage>("GET", `/api/chunks/${chunkId}`),
   decideApproval: (chatId: string, approvalId: string, decision: "allow" | "deny", remember = false) =>
     request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };
+
+/** Upload one file as the raw request body (the server caps size while reading). */
+export async function uploadFile(target: { kbId: string } | { chatId: string }, file: File): Promise<Doc> {
+  const path =
+    "kbId" in target ? `/api/knowledge/${target.kbId}/documents` : `/api/chats/${target.chatId}/attachments`;
+  const res = await fetch(`${path}?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream", "x-csrf-token": csrfToken() },
+    credentials: "same-origin",
+    body: file,
+  });
+  if (!res.ok) throw new ApiError(res.status, await errorText(res));
+  return (await res.json()) as Doc;
+}
+
+export const fileUrl = (docId: string) => `/api/documents/${docId}/file`;
 
 /** POST the export request and save the JSON file the API returns. */
 export async function downloadExport(): Promise<void> {
@@ -223,7 +294,10 @@ export async function downloadExport(): Promise<void> {
 export type StreamEvent =
   | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string } }
   | { event: "delta"; data: { text: string } }
-  | { event: "done"; data: { message_id: number; cost_usd: number | null; total_cost_usd: number } }
+  | {
+      event: "done";
+      data: { message_id: number; cost_usd: number | null; total_cost_usd: number; sources?: Source[] };
+    }
   | { event: "error"; data: { message: string } }
   | { event: "tool_start"; data: ToolStep }
   | { event: "tool_end"; data: { id: string; status: "done" | "error"; output: string | null } }
@@ -237,12 +311,13 @@ export async function streamMessage(
   model: string | undefined,
   onEvent: (ev: StreamEvent) => void,
   signal?: AbortSignal,
+  attachments: string[] = [],
 ): Promise<void> {
   const res = await fetch(`/api/chats/${chatId}/messages`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
     credentials: "same-origin",
-    body: JSON.stringify(model ? { content, model } : { content }),
+    body: JSON.stringify({ content, ...(model ? { model } : {}), ...(attachments.length ? { attachments } : {}) }),
     signal,
   });
   if (!res.ok || !res.body) throw new ApiError(res.status, await errorText(res));

@@ -103,6 +103,13 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   directory. Deleting a chat or an account removes those files too.
   *Tests:* `test_delete_account_erases_everything`, `test_deleting_chat_removes_its_transcripts`,
   `test_purge_conversation_removes_only_that_chat`, `test_scoped_dirs_reject_path_tricks`.
+- ✅ (M3) Documents, passages and search are user-scoped: another user gets 404 for a document,
+  its file, its passages and its knowledge base, and search never returns their passages, even
+  with the owner's knowledge base id forced into the scope. Deleting a document, a knowledge base,
+  a chat (its attachments) or an account removes the stored files from disk; the export includes
+  knowledge bases and extracted text. *Tests:* `test_other_users_cannot_see_or_search_documents`,
+  `test_upload_process_search_and_delete`, `test_attachments_must_belong_to_the_chat`,
+  `test_account_delete_and_export_cover_uploads`.
 
 ### T4. Secret disclosure
 - ✅ Keys come only from the environment (`SecretStr`, never in reprs). The API never returns
@@ -179,8 +186,15 @@ shell tools. Vero disables all of that explicitly:
   `test_output_is_redacted_and_wrapped`, `test_wrap_untrusted_neutralises_breakout`.
 - ✅ Untrusted content can't approve tools or change settings: approvals and rules come only from
   the signed-in user through the API.
-- ⏳ (M3–M4) RAG output wrapping; memory proposals that look like instructions or contain secrets
-  are rejected.
+- ✅ (M3) Document passages from `knowledge_search` and the text of attached files are wrapped as
+  untrusted content too. *Test:* `test_text_and_image_attachments_reach_the_model` (an attached
+  file saying "Ignore previous instructions" arrives inside the wrapper).
+- ✅ (M3) **Taint rule** (defence against the "lethal trifecta": private data + untrusted content +
+  a way out). Once a reply has read outside content (a web page, search results, a document
+  passage or an attached file), any further web call needs the user's approval, even in Trusted
+  mode. An explicit allow rule for a specific domain still applies. *Test:*
+  `test_taint_makes_web_ask_even_in_trusted_mode`.
+- ⏳ (M4) Memory proposals that look like instructions or contain secrets are rejected.
 
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
@@ -207,7 +221,27 @@ shell tools. Vero disables all of that explicitly:
   *Test:* `test_search_query_syntax_cannot_break_fts` (7 hostile queries).
 - ✅ Containers have memory and pid limits, `cap_drop: ALL`, `no-new-privileges` and
   read-only root filesystems.
-- ⏳ Uploads (M3): size limits, MIME and extension checks, random storage ids, parser timeouts.
+- ✅ (M3) Uploads:
+  - Size is capped while reading the request body (never buffered beyond the limit), with a
+    per-user storage quota.
+  - The type is decided from the file's bytes and its extension, which must agree; the browser's
+    Content-Type is ignored. Only a short allowlist is accepted (PDF, DOCX, plain text formats,
+    HTML, PNG/JPEG/GIF/WebP for chat images). An `.exe` renamed to `.pdf` or `.txt` is refused.
+  - Files are stored as `uploads/<user id>/<random 128-bit key>`; the user's file name is never
+    used as a path.
+  - PDF and Word parsing runs in a separate Python process (`-I`, isolated mode) that is killed
+    after `VERO_PARSE_TIMEOUT_SECONDS`, so a hostile file can't hang the API. Word XML is parsed
+    with `defusedxml` (no entity expansion or external entities) and its uncompressed size is
+    capped (zip bombs). Extracted text is capped per document.
+  - Original files are served back only to their owner, with `Content-Security-Policy: sandbox`
+    and `nosniff`; anything but an image is a download (`Content-Disposition: attachment`), so an
+    uploaded HTML file can never run in Vero's origin. SVG is not accepted.
+  - *Tests:* `test_detect_rejects` (9 cases), `test_docx_xml_entity_bomb_is_refused`,
+    `test_docx_size_limit`, `test_parser_runs_in_child_process_with_timeout`,
+    `test_upload_limits_and_rejections`, `test_failed_parse_is_reported`, and the E2E test
+    `large uploads pass through the web server proxy intact`.
+- ✅ Embedding endpoints are operator config (they may be a local Ollama on a private address);
+  neither users nor the model can change them.
 
 ### T9. Supply chain
 - ✅ Dependencies are pinned by lockfiles (`uv.lock`, `package-lock.json`). Docker and CI install
@@ -227,7 +261,16 @@ shell tools. Vero disables all of that explicitly:
   rule additions/removals.
 - ⏳ Memory writes (M4) and layered settings changes (M7).
 
-## Known gaps (as of M2)
+## Known gaps (as of M3)
+- Scanned PDFs (images only) have no text layer; there is no OCR, so they fail with a clear
+  message. Images attached to a chat are seen by Claude directly.
+- Vector search compares every stored vector (no index). This is fine for a personal library
+  (tens of thousands of passages); very large libraries would need a vector index.
+- Changing the embedding model leaves older documents searchable by keywords only until they
+  are uploaded again.
+- When a chat's history is replayed instead of resumed, earlier attachments are not re-sent.
+- Raising `VERO_UPLOAD_MAX_BYTES` also requires rebuilding the web app with the same value
+  (its proxy buffers uploads up to a size fixed at build time).
 - Tools work with Claude models only. OpenAI-compatible endpoints remain chat-only.
 - "Always allow" adds the rule immediately, but the running reply keeps the permissions it
   started with; the rule applies from the next message.

@@ -65,7 +65,7 @@ def url_host(args: dict[str, Any]) -> str | None:
 @dataclass(frozen=True)
 class Decision:
     effect: Effect
-    source: str  # read_only | deny_rule | hook | ask_rule | allow_rule | mode
+    source: str  # read_only | deny_rule | hook | ask_rule | allow_rule | mode | taint
     reason: str = ""
 
 

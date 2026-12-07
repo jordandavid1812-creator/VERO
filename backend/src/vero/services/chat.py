@@ -14,18 +14,27 @@ from sqlalchemy.orm import Session
 from vero.agent.approvals import ApprovalBroker
 from vero.agent.hooks import HookRegistry, default_hooks
 from vero.agent.permissions import MODES, Mode, Rule
-from vero.agent.runtime import ToolRuntime
+from vero.agent.runtime import ToolRuntime, wrap_untrusted
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
 from vero.agent.tools.registry import ALL_TOOLS, tools_for_chat
 from vero.config import Settings
 from vero.db import Database
-from vero.models import Conversation, Message, PermissionRule, Preset, User, utcnow
+from vero.models import (
+    Conversation,
+    Document,
+    Message,
+    PermissionRule,
+    Preset,
+    User,
+    utcnow,
+)
 from vero.providers.base import (
     ApprovalDone,
     ApprovalNeeded,
     ChatRequest,
     ChatTurn,
+    ImageInput,
     StorageScope,
     TextDelta,
     ToolEnd,
@@ -46,6 +55,15 @@ TITLE_SYSTEM_PROMPT = (
 )
 DEFAULT_TITLE = "New chat"
 TITLE_MAX = 60
+
+
+def _sources(request: ChatRequest) -> list[dict[str, Any]]:
+    rt = request.runtime
+    return list(rt.ctx.extra.get("citations") or []) if rt is not None else []
+
+
+class AttachmentError(ValueError):
+    """An attached file is missing, still processing or unreadable (shown to the user)."""
 
 
 class ConversationBusyError(RuntimeError):
@@ -98,8 +116,11 @@ class ChatService:
         registry: ProviderRegistry,
         settings: Settings,
         hooks: HookRegistry | None = None,
+        knowledge: Any = None,
     ) -> None:
         self.db = db
+        # KnowledgeService (typed loosely: it imports from this package).
+        self.knowledge = knowledge
         self.registry = registry
         self.settings = settings
         self.hooks = hooks or default_hooks()
@@ -112,7 +133,12 @@ class ChatService:
 
     # -- turn ------------------------------------------------------------------------
     async def run_turn(
-        self, user_id: str, conversation_id: str, content: str, model_id: str | None
+        self,
+        user_id: str,
+        conversation_id: str,
+        content: str,
+        model_id: str | None,
+        attachment_ids: list[str] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield SSE-ready events: start, delta*, then done or error.
 
@@ -121,12 +147,17 @@ class ChatService:
         """
         if conversation_id in self._busy:
             raise ConversationBusyError(conversation_id)
-        prep = self._prepare(user_id, conversation_id, content, model_id)
+        prep = self._prepare(user_id, conversation_id, content, model_id, attachment_ids or [])
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
 
     def _prepare(
-        self, user_id: str, conversation_id: str, content: str, model_id: str | None
+        self,
+        user_id: str,
+        conversation_id: str,
+        content: str,
+        model_id: str | None,
+        attachment_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
@@ -134,6 +165,7 @@ class ChatService:
             provider, local_model = self.registry.resolve(model_id)  # UnknownModelError
             system_prompt: str | None = None
             preset_tools: list[str] | None = None
+            preset_kbs: list[str] = []
             if conv.preset_id:
                 preset = db.scalar(
                     select(Preset).where(Preset.id == conv.preset_id, Preset.user_id == user_id)
@@ -142,9 +174,19 @@ class ChatService:
                     system_prompt = preset.system_prompt
                 if preset:
                     preset_tools = list(preset.tools or [])
+                    preset_kbs = list(preset.knowledge or [])
+            docs = self._attachments(db, user_id, conv.id, attachment_ids or [])
             runtime = None
             if getattr(provider, "supports_tools", False):
-                runtime = self._runtime(db, user_id, conv.id, preset_tools)
+                runtime = self._runtime(db, user_id, conv.id, preset_tools, preset_kbs)
+            images, model_text = self._attachment_inputs(
+                db,
+                docs,
+                content,
+                can_search=runtime is not None and "knowledge_search" in runtime.tools,
+            )
+            if runtime is not None and docs:
+                runtime.tainted = True  # attached files are outside content
 
             prior = list(
                 db.scalars(
@@ -175,6 +217,7 @@ class ChatService:
                 role="user",
                 content=content,
                 model=model_id,
+                attachments=[{"id": d.id, "name": d.name, "kind": d.kind} for d in docs],
             )
             db.add(user_msg)
             conv.model = model_id
@@ -187,22 +230,84 @@ class ChatService:
                 "model_id": model_id,
                 "provider": provider,
                 "is_first_turn": not prior,
+                "user_content": content,
                 "needs_title": not conv.title_generated and conv.id not in self._titles_pending,
                 "request": ChatRequest(
                     model=local_model,
                     system_prompt=system_prompt,
                     history=history,
-                    user_message=content,
+                    user_message=model_text,
                     resume_session_id=resume,
                     max_turns=self.settings.max_turns,
                     max_budget_usd=self.settings.max_budget_usd,
                     scope=StorageScope(user_id, conv.id),
                     runtime=runtime,
+                    images=images,
                 ),
             }
 
+    def _attachments(self, db: Session, user_id: str, cid: str, ids: list[str]) -> list[Document]:
+        if not ids:
+            return []
+        docs = list(
+            db.scalars(
+                select(Document).where(
+                    Document.id.in_(ids),
+                    Document.user_id == user_id,
+                    Document.conversation_id == cid,
+                )
+            )
+        )
+        if len(docs) != len(set(ids)):
+            raise AttachmentError("An attached file was not found in this chat.")
+        for d in docs:
+            if d.status == "processing":
+                raise AttachmentError(f"{d.name} is still being processed.")
+            if d.status != "ready":
+                raise AttachmentError(f"{d.name} could not be read: {d.error or 'failed'}.")
+        order = {i: n for n, i in enumerate(ids)}
+        return sorted(docs, key=lambda d: order[d.id])
+
+    def _attachment_inputs(
+        self, db: Session, docs: list[Document], content: str, *, can_search: bool
+    ) -> tuple[list[ImageInput], str]:
+        """Images go to the model as images. Text files go inline, wrapped as untrusted
+        content, while they fit the budget; larger ones are left to knowledge_search."""
+        images: list[ImageInput] = []
+        blocks: list[str] = []
+        budget = self.settings.inline_attachment_chars
+        for d in docs:
+            if d.kind == "image":
+                images.append(
+                    ImageInput(d.name, d.media_type, self.knowledge.path_for(d).read_bytes())
+                )
+                continue
+            text = self.knowledge.document_text(db, d)
+            if len(text) <= budget:
+                budget -= len(text)
+                blocks.append(wrap_untrusted(f"attached file: {d.name}", text))
+            elif can_search:
+                blocks.append(
+                    f"[Attached file {d.name} is too long to include here "
+                    f"({d.chars} characters). Use knowledge_search to find passages in it.]"
+                )
+            else:
+                cut = max(budget, 0)
+                budget = 0
+                blocks.append(
+                    wrap_untrusted(f"attached file: {d.name} (first part only)", text[:cut])
+                )
+        if not blocks:
+            return images, content
+        return images, content + "\n\n" + "\n\n".join(blocks)
+
     def _runtime(
-        self, db: Session, user_id: str, cid: str, preset_tools: list[str] | None
+        self,
+        db: Session,
+        user_id: str,
+        cid: str,
+        preset_tools: list[str] | None,
+        knowledge_base_ids: list[str] | None = None,
     ) -> ToolRuntime | None:
         s = self.settings
         tools = tools_for_chat(s, preset_tools)
@@ -227,6 +332,8 @@ class ChatService:
             settings=s,
             **self.tool_context_overrides,
         )
+        ctx.extra.setdefault("knowledge", self.knowledge)
+        ctx.extra["knowledge_base_ids"] = list(knowledge_base_ids or [])
         rt = ToolRuntime(
             ctx,
             tools,
@@ -317,11 +424,12 @@ class ChatService:
                                 "message_id": msg_id,
                                 "cost_usd": ev.cost_usd,
                                 "total_cost_usd": total,
+                                "sources": _sources(request),
                             },
                         }
                         if prep["needs_title"]:
                             self._spawn_title(
-                                user_id, cid, prep["model_id"], request.user_message, ev.text
+                                user_id, cid, prep["model_id"], prep["user_content"], ev.text
                             )
                         return
                     elif isinstance(ev, TurnError):
@@ -375,6 +483,7 @@ class ChatService:
                 status=status,
                 cost_usd=cost,
                 tool_steps=list(prep.get("steps") or []),
+                sources=_sources(prep["request"]),
             )
             db.add(msg)
             if cost:

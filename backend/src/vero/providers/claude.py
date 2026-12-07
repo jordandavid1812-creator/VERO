@@ -20,6 +20,7 @@ Vero's tools run in-process as an SDK MCP server named "vero".
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import logging
 import re
@@ -84,6 +85,14 @@ def _result_text(content: Any) -> str:
         if isinstance(block, dict) and block.get("type") == "text":
             parts.append(str(block.get("text", "")))
     return "\n".join(parts)
+
+
+async def _one_message(content: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+    yield {
+        "type": "user",
+        "message": {"role": "user", "content": content},
+        "parent_tool_use_id": None,
+    }
 
 
 def strip_untrusted_wrapper(text: str) -> str:
@@ -288,9 +297,26 @@ class ClaudeProvider:
         if rt is not None:
             rt.bind(queue.put_nowait)
 
+        content: str | list[dict[str, Any]] = prompt
+        if request.images:
+            content = [
+                *(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img.media_type,
+                            "data": base64.b64encode(img.data).decode("ascii"),
+                        },
+                    }
+                    for img in request.images
+                ),
+                {"type": "text", "text": prompt},
+            ]
+
         async def pump() -> None:
             try:
-                async for ev in self._run(options, prompt):
+                async for ev in self._run(options, content):
                     queue.put_nowait(ev)
             except Exception as exc:
                 log.warning("claude stream failed: %s", redact(repr(exc)))
@@ -308,11 +334,17 @@ class ClaudeProvider:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
 
-    async def _run(self, options: Any, prompt: str) -> AsyncIterator[ProviderEvent]:
+    async def _run(
+        self, options: Any, prompt: str | list[dict[str, Any]]
+    ) -> AsyncIterator[ProviderEvent]:
         streamed: list[str] = []
         final_blocks: list[str] = []
         async with self._client(options) as client:
-            await client.query(prompt)
+            if isinstance(prompt, str):
+                await client.query(prompt)
+            else:
+                # Structured content (text + images) goes in as one user message.
+                await client.query(_one_message(prompt))
             async for msg in client.receive_response():
                 kind = type(msg).__name__
                 parent = getattr(msg, "parent_tool_use_id", None)

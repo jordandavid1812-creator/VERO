@@ -54,6 +54,7 @@ class FakeProvider:
             MARKDOWN_REPLY
             if request.model == "markdown"
             else f"Echo: {request.user_message} (history={len(request.history)})"
+            + (f" [images: {', '.join(i.name for i in request.images)}]" if request.images else "")
         )
         for i in range(0, len(reply), 8):
             if self.delay:

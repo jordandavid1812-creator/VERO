@@ -4,9 +4,9 @@ A self-hosted personal AI assistant. Claude (through the Claude Agent SDK) is th
 primary model, and any OpenAI-compatible endpoint (Ollama, OpenRouter, ...) can be
 added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md).
 
-> **Status: M1 (core chat), M1.5 (accounts) and M2 (agent loop and tools).**
-> RAG, long-term memory, context management, extensibility and layered settings are
-> planned (M3–M7) and **not built yet**.
+> **Status: M1 (core chat), M1.5 (accounts), M2 (agent loop and tools) and M3 (knowledge:
+> documents, search, citations, attachments).** Long-term memory, context management,
+> extensibility and layered settings are planned (M4–M7) and **not built yet**.
 
 ## 5-minute quickstart
 
@@ -68,7 +68,7 @@ vero/
 | Chat | Full-text search across chats (SQLite FTS5, user-scoped) | ✅ M1 |
 | Chat | Markdown + code highlighting (no raw HTML, no remote images) | ✅ M1 |
 | Chat | Model picker: Claude models + configured OpenAI-compatible models | ✅ M1 |
-| Chat | Presets (system prompt + model + allowed tools; knowledge field stored for M3) | ✅ M1/M2 |
+| Chat | Presets (system prompt + model + allowed tools + knowledge bases) | ✅ M1–M3 |
 | Chat | Cost per message and per conversation (Claude) | ✅ M1 |
 | Auth | Owner account at first run (setup code), argon2id, secure cookies, CSRF, login rate limit | ✅ M1 |
 | Auth | Invite links (single use, expiring), admin/user roles, user removal | ✅ M1.5 |
@@ -83,7 +83,10 @@ vero/
 | Agent | Workspace file tools and sandboxed shell (Docker, no network) — **off by default** | ✅ M2 (opt-in) |
 | UI | Follows new output only while you're at the bottom ("Jump to latest"), copy reply / copy code, starter prompts | ✅ M2 |
 | UI | Screen-reader announcements for finished replies and approvals; shortcuts: Ctrl/Cmd+Shift+O new chat, Ctrl/Cmd+K search, / focus message, Esc stop | ✅ M2 |
-| Knowledge | Uploads, hybrid BM25 + vector search, citations | ⏳ M3 |
+| Knowledge | Knowledge bases: upload PDF, Word, text, Markdown, HTML, CSV, JSON (drag and drop) | ✅ M3 |
+| Knowledge | Search: BM25 keyword search, plus vector search merged by rank fusion when an embedding service is configured | ✅ M3 |
+| Knowledge | Answers cite passages as [S1], [S2]; click a source to read the exact passage (with page number for PDFs) | ✅ M3 |
+| Chat | Attach files and images to a message: small files go straight to the model, large ones are searched; images are seen by Claude | ✅ M3 |
 | Memory | Long-term memory with approval panel and audit | ⏳ M4 |
 | Context | Auto-compaction, session fork from any message | ⏳ M5 |
 | Extensibility | External MCP servers, hooks, skills | ⏳ M6 |
@@ -113,6 +116,12 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_APPROVAL_TIMEOUT_SECONDS` | `300` | An unanswered approval is treated as Deny |
 | `VERO_ENABLE_SUBAGENTS` | `true` | Offer the researcher and planner helpers |
 | `VERO_ENABLE_FILE_TOOLS` | `false` | Per-user workspace in `data/workspace/<user>`; writes always ask |
+| `VERO_UPLOAD_MAX_BYTES` | `25000000` | Largest upload. Also read when building the web app (its proxy buffers uploads) |
+| `VERO_USER_STORAGE_QUOTA_BYTES` | `1000000000` | Upload storage per user |
+| `VERO_PARSE_TIMEOUT_SECONDS` | `60` | Files are read in a separate process that is killed after this |
+| `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |
+| `VERO_EMBEDDING_PROVIDER` | `none` | `openai_compat` turns on vector search (any `/v1/embeddings` API: OpenAI, Voyage, Ollama, LM Studio) |
+| `VERO_EMBEDDING_BASE_URL` / `VERO_EMBEDDING_MODEL` / `EMBEDDING_API_KEY` | – | The embedding service. Operator config, like `VERO_OPENAI_COMPAT` |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
 
 ### Tools and permissions

@@ -10,9 +10,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
-from vero.api import account, admin, auth, chats, models_api, presets, tools_api
+from vero.api import account, admin, auth, chats, knowledge, models_api, presets, tools_api
 from vero.config import Settings, get_settings
 from vero.db import Database
+from vero.knowledge.embeddings import embedder_for
+from vero.knowledge.service import KnowledgeService
 from vero.migrate import upgrade_to_head
 from vero.models import User
 from vero.providers.registry import ProviderRegistry, build_registry
@@ -41,8 +43,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Files whose processing was interrupted by a restart are picked up again.
+        app.state.knowledge.resume_pending()
         yield
         await app.state.chat.wait_for_background()
+        await app.state.knowledge.wait_idle()
         db.engine.dispose()
 
     app = FastAPI(
@@ -56,7 +61,8 @@ def create_app(
     app.state.settings = settings
     app.state.db = db
     app.state.registry = registry
-    app.state.chat = ChatService(db, registry, settings)
+    app.state.knowledge = KnowledgeService(db, settings, embedder_for(settings))
+    app.state.chat = ChatService(db, registry, settings, knowledge=app.state.knowledge)
     app.state.secret_box = load_secret_box(settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
@@ -75,6 +81,7 @@ def create_app(
     app.include_router(presets.router)
     app.include_router(models_api.router)
     app.include_router(tools_api.router)
+    app.include_router(knowledge.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

@@ -113,6 +113,8 @@ class ExportOut(BaseModel):
     user: dict[str, Any]
     presets: list[dict[str, Any]]
     conversations: list[dict[str, Any]]
+    knowledge_bases: list[dict[str, Any]] = []
+    documents: list[dict[str, Any]] = []
     audit_log: list[dict[str, Any]]
 
 
@@ -227,6 +229,8 @@ class MessageOut(BaseModel):
     status: str
     cost_usd: float | None
     tool_steps: list[dict[str, Any]] = []
+    attachments: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
     created_at: datetime
 
 
@@ -237,6 +241,8 @@ class ChatDetailOut(ChatOut):
 class SendIn(In):
     content: str = Field(min_length=1)
     model: ModelId | None = None
+    # Files already uploaded to this chat (POST /api/chats/{id}/attachments).
+    attachments: list[ObjId] = Field(default_factory=list, max_length=10)
 
 
 class SearchHitOut(BaseModel):
@@ -294,3 +300,52 @@ class ToolSettingsOut(BaseModel):
 
 class ModeIn(In):
     mode: Literal["read_only", "ask", "trusted"]
+
+
+# -- knowledge ---------------------------------------------------------------------
+class KnowledgeBaseIn(In):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=2000)
+
+
+class KnowledgeBasePatch(In):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class KnowledgeBaseOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    created_at: datetime
+    documents: int
+
+
+class DocumentOut(BaseModel):
+    id: str
+    name: str
+    kind: str
+    size_bytes: int
+    status: str
+    error: str | None
+    chars: int
+    pages: int | None
+    knowledge_base_id: str | None
+    conversation_id: str | None
+    created_at: datetime
+
+
+class ChunkOut(BaseModel):
+    chunk_id: int
+    document_id: str
+    document_name: str
+    page: int | None
+    text: str
+
+
+class StorageOut(BaseModel):
+    used_bytes: int
+    quota_bytes: int
+    upload_max_bytes: int
+    accepted: list[str]
+    vector_search: bool

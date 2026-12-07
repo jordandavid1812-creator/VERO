@@ -19,9 +19,10 @@ from vero.api.schemas import (
     SearchHitOut,
     SendIn,
 )
-from vero.models import Conversation, Message, Preset, User
+from vero.models import Conversation, Document, Message, Preset, User
 from vero.providers.registry import UnknownModelError
 from vero.services.chat import (
+    AttachmentError,
     ConversationBusyError,
     ConversationNotFoundError,
     get_owned_conversation,
@@ -124,6 +125,8 @@ def get_chat(
                 status=m.status,
                 cost_usd=m.cost_usd,
                 tool_steps=list(m.tool_steps or []),
+                attachments=list(m.attachments or []),
+                sources=list(m.sources or []),
                 created_at=m.created_at,
             )
             for m in msgs
@@ -163,7 +166,9 @@ def delete_chat(
     db: Session = Depends(get_db),
 ) -> None:
     conv = _owned(db, user, cid)
-    db.delete(conv)
+    files = list(db.scalars(select(Document).where(Document.conversation_id == conv.id)))
+    request.app.state.knowledge.remove_files_for(files)
+    db.delete(conv)  # attached documents and their passages go by cascade
     db.commit()
     # Also erase the Agent SDK's on-disk transcripts for this chat.
     settings = request.app.state.settings
@@ -182,7 +187,11 @@ async def send_message(
     if len(body.content) > settings.max_message_chars:
         raise HTTPException(413, f"Message too long (max {settings.max_message_chars} chars)")
     try:
-        events = await request.app.state.chat.run_turn(user.id, cid, body.content, body.model)
+        events = await request.app.state.chat.run_turn(
+            user.id, cid, body.content, body.model, body.attachments
+        )
+    except AttachmentError as exc:
+        raise HTTPException(400, str(exc)) from None
     except ConversationNotFoundError:
         raise HTTPException(404, "Chat not found") from None
     except UnknownModelError:
