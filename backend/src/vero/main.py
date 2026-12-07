@@ -20,6 +20,7 @@ from vero.api import (
     auth,
     chats,
     extensions,
+    graph,
     knowledge,
     memory,
     models_api,
@@ -170,6 +171,7 @@ def create_app(
     app.include_router(tools_api.router)
     app.include_router(knowledge.router)
     app.include_router(memory.router)
+    app.include_router(graph.router)
     app.include_router(extensions.router)
     app.include_router(settings_api.router)
     app.include_router(shares.router)

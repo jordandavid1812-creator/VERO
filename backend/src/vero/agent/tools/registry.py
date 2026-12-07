@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from vero.agent.tools.base import ToolSpec
 from vero.agent.tools.calculator import CALCULATOR
 from vero.agent.tools.files import FILE_TOOLS
+from vero.agent.tools.graph import GRAPH_TOOLS
 from vero.agent.tools.knowledge import KNOWLEDGE_SEARCH
 from vero.agent.tools.memory import MEMORY_TOOLS
 from vero.agent.tools.notes import NOTE_TOOLS, TODO_TOOLS
@@ -16,10 +17,12 @@ from vero.agent.tools.web import WEB_FETCH, WEB_SEARCH, search_backend
 from vero.config import Settings
 
 ALL_TOOLS: list[ToolSpec] = [
-    CALCULATOR, *NOTE_TOOLS, *TODO_TOOLS, KNOWLEDGE_SEARCH, *MEMORY_TOOLS, WEB_SEARCH, WEB_FETCH,
-    *FILE_TOOLS, SHELL_RUN, SKILL_USE,
+    CALCULATOR, *NOTE_TOOLS, *TODO_TOOLS, KNOWLEDGE_SEARCH, *MEMORY_TOOLS, *GRAPH_TOOLS, WEB_SEARCH,
+    WEB_FETCH, *FILE_TOOLS, SHELL_RUN, SKILL_USE,
 ]  # fmt: skip
-MEMORY_TOOL_NAMES = frozenset(t.name for t in MEMORY_TOOLS)
+# Memory and the knowledge graph are switched together (the person's Memory setting,
+# temporary chats).
+MEMORY_TOOL_NAMES = frozenset(t.name for t in [*MEMORY_TOOLS, *GRAPH_TOOLS])
 
 
 def operator_tools(settings: Settings) -> dict[str, ToolSpec]:
@@ -27,6 +30,7 @@ def operator_tools(settings: Settings) -> dict[str, ToolSpec]:
     tools = [CALCULATOR, *NOTE_TOOLS, *TODO_TOOLS, KNOWLEDGE_SEARCH, WEB_FETCH]
     if settings.enable_memory:
         tools.extend(MEMORY_TOOLS)
+        tools.extend(GRAPH_TOOLS)
     if search_backend(settings) is not None:
         tools.append(WEB_SEARCH)
     if settings.enable_file_tools:

@@ -140,6 +140,11 @@ REGISTRY: dict[str, Pref] = {
             "Let Vero use and suggest saved memories.",
         ),
         Pref(
+            "memory.graph_auto_save", "bool", False, "Save graph facts without asking", "Memory",
+            "Off: every fact Vero suggests for your knowledge graph waits for your review. "
+            "On: saved at once (never after Vero read a web page or document).",
+        ),
+        Pref(
             "shortcuts.enabled", "bool", True, "Keyboard shortcuts", "Keyboard",
         ),
         Pref(

@@ -73,6 +73,39 @@ export type SelfCheck = {
   issues: { kind: string; note: string }[];
   original?: string;
 };
+export type GraphKind = "person" | "project" | "place" | "organisation" | "goal" | "other";
+export type GraphPredicate = "works_on" | "decided" | "prefers" | "deadline" | "related_to";
+export type GraphEntity = {
+  id: string;
+  name: string;
+  kind: GraphKind;
+  description: string;
+  status: "pending" | "active";
+  source: "user" | "assistant";
+  flagged: boolean;
+  conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type GraphRelation = {
+  id: string;
+  subject_id: string;
+  predicate: GraphPredicate;
+  object_id: string | null;
+  value: string;
+  happened_at: string | null;
+  status: "pending" | "active";
+  source: "user" | "assistant";
+  flagged: boolean;
+  conversation_id: string | null;
+  created_at: string;
+};
+export type GraphOverview = {
+  available: boolean;
+  entities: GraphEntity[];
+  relations: GraphRelation[];
+  duplicates: [string, string][];
+};
 export type AttachmentRef = { id: string; name: string; kind: string };
 export type Source = {
   n: number;
@@ -432,6 +465,28 @@ export const api = {
   rejectMemory: (id: string) => request<void>("POST", `/api/memory/${id}/reject`),
   deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
   clearMemories: () => request<void>("DELETE", "/api/memory"),
+  graph: () => request<GraphOverview>("GET", "/api/graph"),
+  addGraphEntity: (body: { name: string; kind: GraphKind; description?: string }) =>
+    request<GraphEntity>("POST", "/api/graph/entities", body),
+  editGraphEntity: (id: string, body: Partial<{ name: string; kind: GraphKind; description: string }>) =>
+    request<GraphEntity>("PATCH", `/api/graph/entities/${id}`, body),
+  approveGraphEntity: (id: string) => request<GraphEntity>("POST", `/api/graph/entities/${id}/approve`),
+  deleteGraphEntity: (id: string) => request<void>("DELETE", `/api/graph/entities/${id}`),
+  mergeGraphEntities: (keep: string, drop: string) => request<GraphEntity>("POST", "/api/graph/merge", { keep, drop }),
+  addGraphRelation: (body: {
+    subject_id: string;
+    predicate: GraphPredicate;
+    object_id?: string | null;
+    value?: string;
+    when?: string | null;
+  }) => request<GraphRelation>("POST", "/api/graph/relations", body),
+  editGraphRelation: (
+    id: string,
+    body: Partial<{ predicate: GraphPredicate; value: string; when: string; clear_when: boolean }>,
+  ) => request<GraphRelation>("PATCH", `/api/graph/relations/${id}`, body),
+  approveGraphRelation: (id: string) => request<GraphRelation>("POST", `/api/graph/relations/${id}/approve`),
+  rejectGraphRelation: (id: string) => request<void>("POST", `/api/graph/relations/${id}/reject`),
+  deleteGraphRelation: (id: string) => request<void>("DELETE", `/api/graph/relations/${id}`),
   skills: () => request<SkillList>("GET", "/api/skills"),
   createSkill: (body: SkillInput) => request<Skill>("POST", "/api/skills", body),
   updateSkill: (id: string, body: Partial<SkillInput> & { enabled?: boolean }) =>
@@ -548,6 +603,7 @@ export type StreamEvent =
       data: { message_id: number; cost_usd: number | null; total_cost_usd: number;
         sources?: Source[];
         memory_proposals?: string[];
+        graph_proposals?: string[];
       };
     }
   | { event: "error"; data: { message: string } }

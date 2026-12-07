@@ -93,9 +93,9 @@ def _with_attachment_note(m: Message) -> str:
     return m.content + f"\n\n[Files attached to this message: {', '.join(names)}]"
 
 
-def _proposals(request: ChatRequest) -> list[str]:
+def _proposals(request: ChatRequest, key: str = "memory_proposals") -> list[str]:
     rt = request.runtime
-    return list(rt.ctx.extra.get("memory_proposals") or []) if rt is not None else []
+    return list(rt.ctx.extra.get(key) or []) if rt is not None else []
 
 
 class AttachmentError(ValueError):
@@ -617,6 +617,9 @@ class ChatService:
         )
         ctx.extra.setdefault("knowledge", self.knowledge)
         ctx.extra["knowledge_base_ids"] = list(knowledge_base_ids or [])
+        ctx.extra["graph_auto_save"] = bool(
+            user and self.prefs.value(db, user, "memory.graph_auto_save")
+        )
         rt = ToolRuntime(
             ctx,
             tools,
@@ -744,6 +747,7 @@ class ChatService:
                                 "total_cost_usd": total,
                                 "sources": _sources(request),
                                 "memory_proposals": _proposals(request),
+                                "graph_proposals": _proposals(request, "graph_proposals"),
                             },
                         }
                         if prep["needs_title"]:

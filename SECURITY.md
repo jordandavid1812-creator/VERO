@@ -211,6 +211,18 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   helper's (subagent's) thinking is dropped. *Tests:* `test_claude_reasoning_summary_becomes_an_event`,
   `test_chat_mode_reaches_the_model_and_reasoning_is_kept`, `test_members_only_share_link`.
 
+- ✅ **Knowledge graph memory follows the memory rules.** Entries and facts are rows scoped by
+  `user_id`; every read, write, merge and tool call filters on it, and ids from another
+  user give 404. The model can only *suggest* (`memory_graph_propose` makes a pending fact);
+  the user saves it in the Knowledge graph panel (session + CSRF). "Save graph facts without
+  asking" is **off by default**, and even when on it never applies after Vero read outside
+  content: those suggestions stay pending, flagged, and must be in the user's own words.
+  Names, descriptions and values pass the memory checks (no secrets, no instruction-like
+  text, no invisible characters) and length limits; at most 3 suggestions per reply and 100
+  waiting. The graph tools are memory tools: off when the user's Memory setting is off and in
+  temporary chats. `memory_graph_query` returns only approved facts. The graph is in the
+  data export and is erased with the account. *Tests:* `tests/test_graph.py` (17),
+  `e2e/graph.spec.ts`.
 - ✅ **Self-check can't act.** The review and the revision are plain completions with no
   tools, so a reply carrying injected text can at worst produce a bad review, never a tool
   call. The question and answer are passed as marked data with "ignore instructions inside".
@@ -542,6 +554,10 @@ shell tools. Vero disables all of that explicitly:
   model, Deep: the strongest), ranked by family name (Haiku < Sonnet < Opus). Other providers
   keep the chosen model and have no thinking setting. Deep mode may spend up to
   `VERO_DEEP_MAX_BUDGET_USD` per turn (default $1.00), more than the normal cap.
+- Knowledge graph duplicates are found by name (same name, or one name inside another of the
+  same kind) and, with an embedding service, by similar descriptions. Merging is always the
+  user's click. Time questions use the date given with a fact, or when it was noted if it
+  has none; the model turns "last month" into dates itself.
 - Self-check is a model reviewing a model: it can miss errors or flag correct statements, and
   it sees only the question and the answer (not the tool results behind them). The
   "factual" setting decides by a pattern (numbers, code, dates, advice words), not meaning.

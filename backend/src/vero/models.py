@@ -336,6 +336,67 @@ class Memory(Base):
     )
 
 
+class GraphEntity(Base):
+    """A person, project, place, organisation or goal in the user's knowledge graph.
+
+    Like memories: "pending" entries are the model's suggestions, not yet reviewed; only
+    "active" ones are ever shown to the model.
+    """
+
+    __tablename__ = "graph_entities"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(16))  # person|project|place|organisation|goal|other
+    description: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(16))  # pending | active
+    source: Mapped[str] = mapped_column(String(16))  # user | assistant
+    flagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
+    )
+    # Vector of "name (kind): description" when an embedding service is configured.
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class GraphRelation(Base):
+    """A dated fact linking an entity to another entity or to a value: "Ada works_on
+    Apollo", "Me decided 'move to Lisbon'", "Apollo deadline 2027-03-01"."""
+
+    __tablename__ = "graph_relations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(
+        ForeignKey("graph_entities.id", ondelete="CASCADE"), index=True
+    )
+    predicate: Mapped[str] = mapped_column(
+        String(16)
+    )  # works_on|decided|prefers|deadline|related_to
+    object_id: Mapped[str | None] = mapped_column(
+        ForeignKey("graph_entities.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    value: Mapped[str] = mapped_column(String(300), default="")
+    # When it happened (or is due); facts without one are dated by when they were noted.
+    happened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))  # pending | active
+    source: Mapped[str] = mapped_column(String(16))  # user | assistant
+    flagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class McpTool(Base):
     """A tool offered by an MCP connection, as last seen, and the owner's approval.
 

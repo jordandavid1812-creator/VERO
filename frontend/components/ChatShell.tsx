@@ -36,6 +36,7 @@ import {
 import Markdown from "./Markdown";
 import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
+import GraphPanel from "./GraphPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import ShareDialog from "./ShareDialog";
@@ -50,6 +51,7 @@ import {
   IconBook,
   IconBranch,
   IconChevron,
+  IconGraph,
   IconLayers,
   IconRefresh,
   IconCalendar,
@@ -290,6 +292,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
+  // Knowledge-graph suggestions waiting for review (the sidebar badge).
+  const [graphToReview, setGraphToReview] = useState(0);
   const [skillsOpen, setSkillsOpen] = useState(false);
   // Skills the user can call with /name (enabled ones), and the "/" popup's state.
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -345,6 +350,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }, []);
   const toReview = memories.filter((m) => m.status === "pending");
+  const loadGraph = useCallback(async () => {
+    try {
+      const g = await api.graph();
+      setGraphToReview(g.relations.filter((r) => r.status === "pending").length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
   const loadSkills = useCallback(async () => {
     try {
       const list = await api.skills();
@@ -361,12 +374,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         setModels(m.models);
         setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets, loadMemories, loadSkills]);
+  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -738,10 +751,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               sources: ev.data.sources ?? [],
             }));
             setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
+            if (ev.data.graph_proposals?.length) void loadGraph();
             if (ev.data.memory_proposals?.length) {
               void loadMemories();
               setAnnounce("Vero has replied and suggested something to remember. Review it below the reply.");
-            } else setAnnounce("Vero has replied.");
+            } else if (ev.data.graph_proposals?.length)
+              setAnnounce("Vero has replied and suggested a fact for your knowledge graph. Review it in Knowledge graph.");
+            else setAnnounce("Vero has replied.");
           } else if (ev.event === "error") {
             patchDraft((d) => ({ ...d, status: "error" }));
             setError(ev.data.message);
@@ -954,6 +970,25 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
               >
                 {toReview.length}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setGraphOpen(true);
+            }}
+            aria-label={graphToReview ? `Knowledge graph, ${graphToReview} to review` : "Knowledge graph"}
+            className={navBtn}
+          >
+            <IconGraph className="h-4.5 w-4.5 text-fuchsia-300" />
+            Knowledge graph
+            {graphToReview > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {graphToReview}
               </span>
             )}
           </button>
@@ -1686,6 +1721,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         />
       )}
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
+      {graphOpen && <GraphPanel onClose={() => setGraphOpen(false)} onChanged={() => void loadGraph()} />}
       {passage && (
         <div
           className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center"

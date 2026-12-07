@@ -17,6 +17,8 @@ from vero.models import (
     Chunk,
     Conversation,
     Document,
+    GraphEntity,
+    GraphRelation,
     KnowledgeBase,
     Memory,
     Message,
@@ -124,6 +126,14 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
         select(Memory).where(Memory.user_id == user.id).order_by(Memory.created_at)
     )
     skills = db.scalars(select(Skill).where(Skill.user_id == user.id).order_by(Skill.name))
+    entities = db.scalars(
+        select(GraphEntity).where(GraphEntity.user_id == user.id).order_by(GraphEntity.name)
+    )
+    relations = db.scalars(
+        select(GraphRelation)
+        .where(GraphRelation.user_id == user.id)
+        .order_by(GraphRelation.created_at)
+    )
     links = db.scalars(
         select(ShareLink).where(ShareLink.user_id == user.id).order_by(ShareLink.created_at)
     )
@@ -217,6 +227,35 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             }
             for m in memories
         ],
+        "knowledge_graph": {
+            "entities": [
+                {
+                    "id": e.id,
+                    "name": e.name,
+                    "kind": e.kind,
+                    "description": e.description,
+                    "status": e.status,
+                    "source": e.source,
+                    "created_at": _iso(e.created_at),
+                }
+                for e in entities
+            ],
+            "relations": [
+                {
+                    "id": r.id,
+                    "subject_id": r.subject_id,
+                    "predicate": r.predicate,
+                    "object_id": r.object_id,
+                    "value": r.value,
+                    "happened_at": _iso(r.happened_at) if r.happened_at else None,
+                    "status": r.status,
+                    "source": r.source,
+                    "conversation_id": r.conversation_id,
+                    "created_at": _iso(r.created_at),
+                }
+                for r in relations
+            ],
+        },
         "skills": [
             {
                 "name": s.name,

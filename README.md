@@ -110,6 +110,7 @@ vero/
 | Sharing | Read-only share links: **off by default**, members-only or public, expire, revocable, never indexed | ✅ M7 |
 | Chat | Thinking modes per chat: Quick (fastest model, no extended thinking), Think (default), Deep (strongest model, more thinking, higher cost cap); presets and your settings pick the default | ✅ Smarter 1 |
 | Chat | Optional reasoning summary, folded under the reply; never logged, never shared | ✅ Smarter 1 |
+| Memory | Knowledge graph: people, projects, places, organisations and goals, with dated facts (works on, decided, prefers, deadline, related to). Vero suggests, you approve; ask "what did I decide about X last month". List and graph views; edit, merge duplicates, delete | ✅ Smarter 1 |
 | Chat | Self-check: Deep replies (or, by setting, any with facts, numbers, code or advice) get one review and at most one revision; a "Checked ✓" badge shows what was corrected and the first answer | ✅ Smarter 1 |
 
 ## Configuration

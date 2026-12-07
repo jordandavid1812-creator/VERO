@@ -167,6 +167,14 @@ export const IconBranch = (p: P) => (
     <path d="M6 7v10M18 10c0 4-6 3-11.2 7.4" />
   </Svg>
 );
+export const IconGraph = (p: P) => (
+  <Svg {...p}>
+    <circle cx="6" cy="6" r="2.2" />
+    <circle cx="18" cy="8" r="2.2" />
+    <circle cx="9" cy="18" r="2.2" />
+    <path d="M8 6.8l7.9 1M7 8l1.5 7.8M16.6 9.8l-5.9 6.6" />
+  </Svg>
+);
 export const IconLayers = (p: P) => (
   <Svg {...p}>
     <path d="M12 3l9 5-9 5-9-5z" />
