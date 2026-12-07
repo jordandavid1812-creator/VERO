@@ -16,9 +16,37 @@ import {
 import Markdown from "./Markdown";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
-import ToolSteps, { ApprovalCard } from "./ToolSteps";
+import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 
 type Props = { user: User; onLogout: () => void; onAccountDeleted: () => void };
+
+const STARTERS = [
+  { title: "Plan my day", hint: "From my to-dos and reminders", prompt: "Look at my to-dos and reminders and suggest a plan for today." },
+  { title: "Read a web page", hint: "Summarize a link for me", prompt: "Summarize this page in five bullet points: " },
+  { title: "Remember something", hint: "Save a note", prompt: "Save a note titled \"Ideas\" with: " },
+  { title: "Add a reminder", hint: "A to-do with a time", prompt: "Remind me tomorrow at 9am to " },
+];
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          })
+          .catch(() => undefined);
+      }}
+      className="min-h-6 rounded px-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
 
 const money = (v: number | null | undefined) =>
   v == null ? "" : `$${v < 0.01 ? v.toFixed(4) : v.toFixed(2)}`;
@@ -41,8 +69,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
+  const [announce, setAnnounce] = useState("");
+  const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   const loadChats = useCallback(async () => setChats(await api.chats()), []);
   const loadPresets = useCallback(async () => setPresets(await api.presets()), []);
@@ -60,9 +93,52 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     })();
   }, [loadChats, loadPresets]);
 
+  // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
+    if (following) bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, approvals, following]);
+
+  function onScroll() {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+  }
+
+  // A pending approval shows in the tab title, so it is noticed from another tab.
+  useEffect(() => {
+    document.title = approvals.length ? `(${approvals.length}) Approval needed · Vero` : "Vero";
+  }, [approvals.length]);
+
+  // Grow the composer with its content, up to a limit.
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+  }, [input]);
+
+  // Keyboard shortcuts. Ctrl/Cmd+Shift+O: new chat. Ctrl/Cmd+K: search chats.
+  // "/" (when not typing): focus the message box.
+  useEffect(() => {
+    function onKey(e: globalThis.KeyboardEvent) {
+      const mod = e.ctrlKey || e.metaKey;
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]");
+      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        newChat();
+        composerRef.current?.focus();
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSidebarOpen(true);
+        searchRef.current?.focus();
+      } else if (e.key === "/" && !mod && !typing) {
+        e.preventDefault();
+        composerRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   // Debounced search across chats.
   useEffect(() => {
@@ -136,6 +212,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         setActive(chat);
       }
       setInput("");
+      setFollowing(true);
+      setAnnounce("");
       const now = new Date().toISOString();
       const userMsg: Message = {
         id: -Date.now(), seq: 0, role: "user", content, model, status: "complete",
@@ -160,9 +238,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           else if (ev.event === "done") {
             patchDraft((d) => ({ ...d, id: ev.data.message_id, status: "complete", cost_usd: ev.data.cost_usd }));
             setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
+            setAnnounce("Vero has replied.");
           } else if (ev.event === "error") {
             patchDraft((d) => ({ ...d, status: "error" }));
             setError(ev.data.message);
+            setAnnounce("The reply failed.");
           } else if (ev.event === "tool_start") {
             patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
           } else if (ev.event === "tool_end") {
@@ -174,6 +254,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             }));
           } else if (ev.event === "approval") {
             setApprovals((a) => [...a, ev.data]);
+            setAnnounce(`Vero needs your approval: ${toolLabel(ev.data.tool)}.`);
           } else if (ev.event === "approval_done") {
             setApprovals((a) => a.filter((x) => x.approval_id !== ev.data.approval_id));
           }
@@ -226,6 +307,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape" && sending) {
+      e.preventDefault();
+      abortRef.current?.abort();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void send();
@@ -247,6 +333,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         <div className="flex items-center gap-2 p-3">
           <button
             onClick={newChat}
+            aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
+            title="New chat (Ctrl+Shift+O)"
             className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white"
           >
             + New chat
@@ -264,7 +352,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         <div className="px-3 pb-2">
           <input
             type="search"
+            ref={searchRef}
             placeholder="Search chats"
+            aria-keyshortcuts="Control+K Meta+K"
             aria-label="Search chats"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -388,20 +478,48 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           )}
         </header>
 
-        <section className="flex-1 overflow-y-auto" aria-label="Messages">
+        <section
+          ref={scrollerRef}
+          onScroll={onScroll}
+          className="relative flex-1 overflow-y-auto"
+          aria-label="Messages"
+        >
           <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
             {messages.length === 0 && (
-              <p className="pt-20 text-center text-zinc-500">How can I help today?</p>
+              <div className="pt-16 text-center">
+                <p className="mb-6 text-lg text-zinc-600 dark:text-zinc-300">How can I help today?</p>
+                <ul aria-label="Suggestions" className="mx-auto grid max-w-xl gap-2 text-left sm:grid-cols-2">
+                  {STARTERS.map((st) => (
+                    <li key={st.title}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInput(st.prompt);
+                          composerRef.current?.focus();
+                        }}
+                        className="w-full rounded-xl border border-zinc-200 p-3 text-sm hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
+                      >
+                        <span className="block font-medium">{st.title}</span>
+                        <span className="block text-zinc-500">{st.hint}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-6 text-xs text-zinc-500">
+                  Vero can make mistakes. Check important facts, and look at what a tool will do before you approve it.
+                </p>
+              </div>
             )}
             {messages.map((m) => (
-              <article key={m.id} data-role={m.role} data-status={m.status} className="flex flex-col">
+              <article key={m.id} data-role={m.role} data-status={m.status} className="group/msg flex flex-col">
+                <h3 className="sr-only">{m.role === "user" ? "You said" : "Vero said"}</h3>
                 {m.role === "user" ? (
                   <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl bg-blue-600 px-4 py-2 text-white">
                     {m.content}
                   </div>
                 ) : (
                   <div className="max-w-full">
-                    <ToolSteps steps={m.tool_steps ?? []} />
+                    <ToolSteps steps={m.tool_steps ?? []} live={m.status === "streaming"} />
                     {m.status === "streaming" &&
                       approvals.map((p) => (
                         <ApprovalCard
@@ -415,7 +533,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                     ) : m.status === "streaming" && approvals.length === 0 ? (
                       <span className="animate-pulse text-zinc-500">Thinking…</span>
                     ) : null}
-                    <div className="mt-1 text-xs text-zinc-500">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-zinc-500">
+                      {m.content && m.status !== "streaming" && <CopyButton text={m.content} />}
                       {modelLabel(m.model)}
                       {m.cost_usd ? ` · ${money(m.cost_usd)}` : ""}
                       {m.status === "stopped" && " · stopped"}
@@ -427,7 +546,23 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             ))}
             <div ref={bottomRef} />
           </div>
+          {!following && messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFollowing(true);
+                bottomRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+              }}
+              className="sticky bottom-3 left-1/2 block -translate-x-1/2 rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-sm shadow dark:border-zinc-700 dark:bg-zinc-900"
+            >
+              ↓ Jump to latest
+            </button>
+          )}
         </section>
+        {/* One polite live region: announces state changes, never the streaming text itself. */}
+        <div role="status" aria-live="polite" className="sr-only">
+          {announce}
+        </div>
 
         {error && (
           <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-red-600">
@@ -438,18 +573,21 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         <form onSubmit={send} className="mx-auto w-full max-w-3xl p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="flex items-end gap-2 rounded-2xl border border-zinc-300 p-2 dark:border-zinc-700">
             <textarea
+              ref={composerRef}
               aria-label="Message"
+              aria-keyshortcuts="/"
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
               placeholder="Message Vero"
-              className="max-h-48 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 outline-none"
+              className="max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 outline-none"
             />
             {sending ? (
               <button
                 type="button"
                 onClick={() => abortRef.current?.abort()}
+                title="Stop (Esc)"
                 className="rounded-xl border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700"
               >
                 Stop

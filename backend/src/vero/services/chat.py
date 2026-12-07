@@ -17,7 +17,7 @@ from vero.agent.permissions import MODES, Mode, Rule
 from vero.agent.runtime import ToolRuntime
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
-from vero.agent.tools.registry import tools_for_chat
+from vero.agent.tools.registry import ALL_TOOLS, tools_for_chat
 from vero.config import Settings
 from vero.db import Database
 from vero.models import Conversation, Message, PermissionRule, Preset, User, utcnow
@@ -35,6 +35,8 @@ from vero.providers.base import (
 )
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 from vero.security.redact import redact
+
+TOOL_RISK = {t.name: t.risk for t in ALL_TOOLS}
 
 log = logging.getLogger("vero.chat")
 
@@ -289,6 +291,7 @@ class ChatService:
                             "data": {
                                 "approval_id": ev.approval_id,
                                 "tool": ev.tool,
+                                "risk": TOOL_RISK.get(ev.tool, "exec"),
                                 "input": redact_obj(ev.input),
                                 "tool_use_id": ev.tool_use_id,
                             },

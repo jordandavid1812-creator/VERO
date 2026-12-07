@@ -26,7 +26,7 @@ from vero.api.schemas import (
 )
 from vero.models import PermissionRule, User
 from vero.services.audit import audit
-from vero.services.chat import ConversationNotFoundError, get_owned_conversation
+from vero.services.chat import TOOL_RISK, ConversationNotFoundError, get_owned_conversation
 
 router = APIRouter(prefix="/api", tags=["tools"])
 MAX_RULES = 200
@@ -135,6 +135,9 @@ def decide(
     if pending is None:
         raise HTTPException(404, "No such pending approval (it may have expired)")
     if body.decision == "allow" and body.remember:
+        if TOOL_RISK.get(pending.tool, "exec") == "exec":
+            # Commands and file writes are approved one call at a time, never standing.
+            raise HTTPException(400, "This kind of tool can only be allowed once")
         domain = url_host(pending.args) if pending.tool == "web_fetch" else None
         _add_rule(db, user, "allow", pending.tool, domain)
         db.commit()

@@ -59,6 +59,7 @@ export type ToolStep = {
 export type PendingApproval = {
   approval_id: string;
   tool: string;
+  risk?: "safe" | "web" | "write" | "exec";
   input: Record<string, unknown>;
   tool_use_id: string | null;
 };

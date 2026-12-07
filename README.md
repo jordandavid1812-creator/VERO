@@ -81,6 +81,8 @@ vero/
 | Agent | Helpers (subagents): read-only researcher and planner, never more access than the chat | ✅ M2 |
 | Agent | SSRF-safe fetching (IP pinning, redirect and DNS-rebinding checks), untrusted-content wrapping | ✅ M2 |
 | Agent | Workspace file tools and sandboxed shell (Docker, no network) — **off by default** | ✅ M2 (opt-in) |
+| UI | Follows new output only while you're at the bottom ("Jump to latest"), copy reply / copy code, starter prompts | ✅ M2 |
+| UI | Screen-reader announcements for finished replies and approvals; shortcuts: Ctrl/Cmd+Shift+O new chat, Ctrl/Cmd+K search, / focus message, Esc stop | ✅ M2 |
 | Knowledge | Uploads, hybrid BM25 + vector search, citations | ⏳ M3 |
 | Memory | Long-term memory with approval panel and audit | ⏳ M4 |
 | Context | Auto-compaction, session fork from any message | ⏳ M5 |
@@ -144,3 +146,8 @@ cd frontend && npm run build && npx playwright test
 
 CI (`.github/workflows/ci.yml`) runs ruff, mypy, pytest, pip-audit, eslint, the Next
 build, npm audit, Playwright, and a `docker compose` smoke test.
+
+## Research
+
+[docs/research-features-and-ux.md](docs/research-features-and-ux.md): which features from other
+assistants are worth adding, and UI/UX practices, with sources and a proposed roadmap.

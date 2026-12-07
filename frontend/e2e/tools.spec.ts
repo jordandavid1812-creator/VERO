@@ -12,6 +12,10 @@ async function sendTools(page: Page, lines: string[]) {
 test("tool steps, approve, deny, always allow, rule removal", async ({ page }) => {
   await signIn(page, "owner");
   await page.getByLabel("Model", { exact: true }).selectOption("fake:tools");
+  // Starter cards fill the composer; they never send on their own.
+  await page.getByRole("button", { name: /Plan my day/ }).click();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue(/to-dos and reminders/);
+  await expect(page.locator("article")).toHaveCount(0);
   const stamp = Date.now().toString(36);
 
   // 1) A safe tool runs without asking; a write tool pauses for approval.
@@ -23,13 +27,17 @@ test("tool steps, approve, deny, always allow, rule removal", async ({ page }) =
   await expect(card).toBeVisible();
   await expect(card).toContainText("Created a note");
   await expect(card).toContainText(`E2E ${stamp}`);
+  await expect(card.getByTestId("approval-risk")).toContainText("Changes your saved data");
+  await expect(page).toHaveTitle(/Approval needed/);
   const reply = page.locator('article[data-role="assistant"]').last();
   await expect(reply.locator('[data-tool="calculator"]')).toHaveAttribute("data-status", "done");
-  await card.getByRole("button", { name: "Approve" }).click();
+  await card.getByRole("button", { name: "Allow once" }).click();
   await expect(card).toHaveCount(0);
   await expect(reply).toHaveAttribute("data-status", "complete");
   await expect(reply.locator('[data-tool="notes_create"]')).toHaveAttribute("data-status", "done");
   await expect(reply).toContainText("calculator: 6 * 7 = 42");
+  await expect(page).toHaveTitle("Vero");
+  await expect(reply.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
 
   // Steps are collapsible and show input and result.
   await reply.locator('[data-tool="calculator"] button').first().click();
@@ -52,6 +60,16 @@ test("tool steps, approve, deny, always allow, rule removal", async ({ page }) =
   await expect(auto).toHaveAttribute("data-status", "complete");
   await expect(auto.locator('[data-tool="notes_create"]')).toHaveAttribute("data-status", "done");
   await expect(page.getByTestId("approval-card")).toHaveCount(0);
+
+  // A long run of steps folds into one summary line once the reply is done.
+  await sendTools(page, Array(4).fill('tool: calculator {"expression": "1 + 1"}'));
+  const many = page.locator('article[data-role="assistant"]').last();
+  await expect(many).toHaveAttribute("data-status", "complete");
+  const summary = many.getByRole("button", { name: /Used 4 tools/ });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(many.getByTestId("tool-step")).toHaveCount(0);
+  await summary.click();
+  await expect(many.getByTestId("tool-step")).toHaveCount(4);
 
   // History keeps the steps after a reload.
   await page.reload();

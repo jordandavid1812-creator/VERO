@@ -503,6 +503,7 @@ async def test_approval_endpoint_resolves_paused_call(app: FastAPI, settings: Se
             seen.append(ev["event"])
             if ev["event"] == "approval":
                 aid = ev["data"]["approval_id"]
+                assert ev["data"]["risk"] == "write"
                 # Wrong chat id -> 404; then the right one approves (and remembers).
                 r = await client.post(f"/api/chats/{'0' * 32}/approvals/{aid}",
                                       json={"decision": "allow"})  # fmt: skip
@@ -540,3 +541,42 @@ async def test_claude_tooling_routes_permissions_and_runs_helpers_inline(
     # read-only mode denies writes; built-in CLI tools are never reachable.
     for name, args in [(MCP_PREFIX + "notes_create", {"title": "x"}), ("Bash", {"command": "ls"})]:
         assert isinstance(await t["can_use_tool"](name, args, None), PermissionResultDeny)
+
+
+async def test_exec_tools_cannot_be_always_allowed(settings: Settings) -> None:
+    """Commands and file writes get one-call approvals only, even if the client asks."""
+    import secrets as _s
+
+    from sqlalchemy import select
+
+    from vero.main import create_app
+    from vero.models import Conversation, User
+    from vero.security.sessions import create_session
+
+    app = create_app(settings.model_copy(update={"enable_file_tools": True}))
+    make_user(app, "execuser")
+    with app.state.db.session() as db:
+        user = db.scalars(select(User).where(User.username == "execuser")).one()
+        conv = Conversation(user_id=user.id, model="fake:tools")
+        db.add(conv)
+        db.commit()
+        token = create_session(db, user, 1)
+        uid, cid = user.id, conv.id
+    csrf = _s.token_urlsafe(16)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="https://testserver",
+        cookies={"vero_session": token, "vero_csrf": csrf},
+        headers={"x-csrf-token": csrf},
+    ) as client:
+        msg = 'tool: files_write {"path": "a.txt", "content": "hi"}'
+        stream = await app.state.chat.run_turn(uid, cid, msg, None)
+        async for ev in stream:
+            if ev["event"] == "approval":
+                assert ev["data"]["risk"] == "exec"
+                url = f"/api/chats/{cid}/approvals/{ev['data']['approval_id']}"
+                r = await client.post(url, json={"decision": "allow", "remember": True})
+                assert r.status_code == 400
+                r = await client.post(url, json={"decision": "allow"})
+                assert r.status_code == 204
+        assert (await client.get("/api/tools")).json()["rules"] == []

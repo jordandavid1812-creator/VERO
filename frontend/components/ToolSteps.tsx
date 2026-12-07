@@ -105,18 +105,44 @@ function Step({ step, all }: { step: ToolStep; all: ToolStep[] }) {
   );
 }
 
-export default function ToolSteps({ steps }: { steps: ToolStep[] }) {
+export default function ToolSteps({ steps, live = false }: { steps: ToolStep[]; live?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
   if (!steps.length) return null;
   const ids = new Set(steps.map((s) => s.id));
   const roots = steps.filter((s) => !s.parent || !ids.has(s.parent));
-  return (
-    <ul aria-label="Tool steps" className="mb-2 space-y-0.5">
+  const failed = steps.filter((s) => s.status === "error").length;
+  // While working, every step is visible. Afterwards, long runs fold into one summary line.
+  const folded = !live && steps.length > 3 && !expanded;
+  const list = (
+    <ul aria-label="Tool steps" className="space-y-0.5">
       {roots.map((s) => (
         <Step key={s.id} step={s} all={steps} />
       ))}
     </ul>
   );
+  if (live || steps.length <= 3) return <div className="mb-2">{list}</div>;
+  return (
+    <div className="mb-2">
+      <button
+        type="button"
+        aria-expanded={!folded}
+        onClick={() => setExpanded((e) => !e)}
+        className="flex min-h-6 items-center gap-2 rounded-md px-2 py-1 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+      >
+        <span>{folded ? "▸" : "▾"}</span>
+        Used {steps.length} tools{failed ? ` · ${failed} failed` : ""}
+      </button>
+      {!folded && <div className="ml-2">{list}</div>}
+    </div>
+  );
 }
+
+const RISK_TEXT: Record<string, string> = {
+  safe: "Read-only. Nothing will be changed.",
+  web: "Contacts a website on the internet.",
+  write: "Changes your saved data (notes or to-dos).",
+  exec: "Runs a command or writes files. Check the details carefully.",
+};
 
 type CardProps = {
   approval: PendingApproval;
@@ -159,6 +185,9 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
           </span>
         )}
       </div>
+      <p className="mb-1 text-xs text-zinc-600 dark:text-zinc-400" data-testid="approval-risk">
+        {RISK_TEXT[approval.risk ?? "exec"]}
+      </p>
       <details className="mb-2">
         <summary className="cursor-pointer text-xs text-zinc-500">Show details</summary>
         <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-white/70 p-2 text-xs dark:bg-black/30">
@@ -172,7 +201,7 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
           onClick={() => void decide("allow")}
           className="rounded-lg bg-blue-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
         >
-          Approve
+          Allow once
         </button>
         <button
           type="button"
@@ -182,15 +211,18 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
         >
           Deny
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void decide("allow", true)}
-          className="rounded-lg px-3 py-1.5 text-zinc-600 hover:underline disabled:opacity-50 dark:text-zinc-400"
-          title="Takes effect from your next message"
-        >
-          {domain ? `Always allow ${domain}` : "Always allow"}
-        </button>
+        {/* No standing permission for commands and file writes: those always ask. */}
+        {approval.risk !== "exec" && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void decide("allow", true)}
+            className="rounded-lg px-3 py-1.5 text-zinc-600 hover:underline disabled:opacity-50 dark:text-zinc-400"
+            title="Adds a rule in Settings; takes effect from your next message"
+          >
+            {domain ? `Always allow ${domain}` : "Always allow"}
+          </button>
+        )}
       </div>
     </div>
   );
