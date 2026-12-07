@@ -53,6 +53,13 @@ html[data-text="larger"] {
   font-size: 125%;
 }
 
+/* Nothing may push the page wider than the screen: on phones that zooms the whole page
+   out, so taps (and the panels pinned to the screen) stop lining up. */
+html,
+body {
+  overflow-x: clip;
+}
+
 /* Neutral greys are re-tinted towards navy so every panel matches without edits. */
 @theme {
   --color-zinc-50: #f4f6ff;

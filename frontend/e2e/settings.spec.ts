@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { openSidebarIfMobile, signIn } from "./helpers";
+import { openSidebarIfMobile, resetOwnerState, signIn } from "./helpers";
 
 async function openSettings(page: Page) {
   await openSidebarIfMobile(page);
@@ -7,15 +7,24 @@ async function openSettings(page: Page) {
   return page.getByRole("dialog", { name: "Settings" });
 }
 
+// Leave the shared server as we found it, even when a step fails, so a retry (and the
+// tests after this one) start from the defaults.
+test.afterEach(async ({ page }) => {
+  await resetOwnerState(page).catch(() => undefined);
+});
+
 test("settings: your look persists, shortcuts remap, an owner lock reaches a member", async ({ page, browser }, info) => {
   await signIn(page, "owner");
+  await resetOwnerState(page);
+  await page.reload();
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   const html = page.locator("html");
   let settings = await openSettings(page);
   const look = settings.getByRole("group", { name: "Appearance" });
 
   // Your own choices, labelled as yours, applied at once and on the next load.
   await look.getByRole("radio", { name: "Ocean" }).click();
-  await look.getByLabel("Text size").selectOption("large");
+  await look.getByLabel("Text size", { exact: true }).selectOption("large");
   await expect(html).toHaveAttribute("data-accent", "ocean");
   await expect(html).toHaveAttribute("data-text", "large");
   await expect(settings.getByTestId("source-appearance.accent")).toContainText("Yours");

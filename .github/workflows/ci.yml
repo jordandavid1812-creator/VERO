@@ -68,6 +68,12 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npx playwright test
+      - name: Show what the page looked like when a test failed
+        if: failure()
+        working-directory: frontend
+        run: |
+          find test-results -name error-context.md -print0 2>/dev/null |
+            while IFS= read -r -d '' f; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -562,7 +562,7 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
 
   return (
     <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" role="dialog" aria-label="Settings">
-      <div className="max-h-[90%] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
+      <div className="max-h-[90%] w-full min-w-0 max-w-lg space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Settings</h2>
           <button onClick={onClose} aria-label="Close settings" className="px-2 text-zinc-500">✕</button>

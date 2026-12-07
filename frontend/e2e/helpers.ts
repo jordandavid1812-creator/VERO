@@ -24,6 +24,29 @@ export async function signIn(page: Page, username: string) {
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
 }
 
+/**
+ * Put the signed-in owner's settings and permission rules back to the defaults.
+ * Both browser projects (and a retry) share one server, so a test that stops halfway
+ * must not leave its changes for the next one. Safe to call when nothing changed.
+ */
+export async function resetOwnerState(page: Page) {
+  await page.evaluate(async () => {
+    const token = () => document.cookie.match(/(?:^|;\s*)vero_csrf=([^;]+)/)?.[1] ?? "";
+    if (!token()) await fetch("/api/auth/csrf", { credentials: "same-origin" });
+    const send = (method: string, url: string) =>
+      fetch(url, { method, credentials: "same-origin", headers: { "x-csrf-token": decodeURIComponent(token()) } });
+    for (const key of ["appearance.accent", "appearance.text_size", "appearance.motion", "shortcuts.keys"]) {
+      await send("DELETE", `/api/settings/workspace/${key}`);
+      await send("DELETE", `/api/settings/${key}`);
+    }
+    const tools = await fetch("/api/tools", { credentials: "same-origin" });
+    if (tools.ok) {
+      const { rules } = (await tools.json()) as { rules: { id: string }[] };
+      for (const r of rules) await send("DELETE", `/api/tools/rules/${r.id}`);
+    }
+  });
+}
+
 export async function openSidebarIfMobile(page: Page) {
   const toggle = page.getByRole("button", { name: "Open chats" });
   const drawer = page.getByRole("complementary", { name: "Chats" });

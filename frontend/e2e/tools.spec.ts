@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openSidebarIfMobile, signIn } from "./helpers";
+import { openSidebarIfMobile, resetOwnerState, signIn } from "./helpers";
 
 // The fake:tools model runs each "tool: <name> <json>" line through the real
 // backend ToolRuntime (permission evaluation, approval pause, audit, wrapping).
@@ -9,8 +9,15 @@ async function sendTools(page: Page, lines: string[]) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
+// An "Always allow" rule left behind by a failed attempt would skip the approval card on
+// the retry, so rules are cleared before and after.
+test.afterEach(async ({ page }) => {
+  await resetOwnerState(page).catch(() => undefined);
+});
+
 test("tool steps, approve, deny, always allow, rule removal", async ({ page }) => {
   await signIn(page, "owner");
+  await resetOwnerState(page);
   await page.getByLabel("Model", { exact: true }).selectOption("fake:tools");
   // Starter cards fill the composer; they never send on their own.
   await page.getByRole("button", { name: /Plan my day/ }).click();
