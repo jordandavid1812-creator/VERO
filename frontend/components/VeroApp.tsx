@@ -8,8 +8,13 @@ import ChatShell from "./ChatShell";
 export default function VeroApp() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Invite links carry the code in the URL fragment (#invite=...), which browsers
+  // never send to the server, so it stays out of request logs and Referer headers.
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    const m = /^#invite=([A-Za-z0-9_-]{10,128})$/.exec(window.location.hash);
+    setInviteCode(m ? m[1] : null);
     try {
       await ensureCsrf();
       setStatus(await api.status());
@@ -41,10 +46,17 @@ export default function VeroApp() {
     return <main className="flex h-full items-center justify-center text-zinc-500">Loading…</main>;
   }
   if (!status.user) {
+    const mode = status.setup_required ? "setup" : inviteCode ? "register" : "login";
     return (
       <AuthForm
-        mode={status.setup_required ? "setup" : "login"}
-        onDone={(user: User) => setStatus({ setup_required: false, user })}
+        key={mode}
+        mode={mode}
+        inviteCode={inviteCode ?? undefined}
+        onDone={(user: User) => {
+          if (inviteCode) history.replaceState(null, "", window.location.pathname);
+          setInviteCode(null);
+          setStatus({ setup_required: false, user });
+        }}
       />
     );
   }
@@ -55,6 +67,7 @@ export default function VeroApp() {
         await api.logout().catch(() => undefined);
         await refresh();
       }}
+      onAccountDeleted={() => void refresh()}
     />
   );
 }

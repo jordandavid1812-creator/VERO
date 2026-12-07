@@ -14,13 +14,14 @@ import {
 } from "@/lib/api";
 import Markdown from "./Markdown";
 import PresetsPanel from "./PresetsPanel";
+import SettingsPanel from "./SettingsPanel";
 
-type Props = { user: User; onLogout: () => void };
+type Props = { user: User; onLogout: () => void; onAccountDeleted: () => void };
 
 const money = (v: number | null | undefined) =>
   v == null ? "" : `$${v < 0.01 ? v.toFixed(4) : v.toFixed(2)}`;
 
-export default function ChatShell({ user, onLogout }: Props) {
+export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [active, setActive] = useState<Chat | null>(null);
@@ -36,6 +37,7 @@ export default function ChatShell({ user, onLogout }: Props) {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -284,7 +286,16 @@ export default function ChatShell({ user, onLogout }: Props) {
           )}
         </nav>
         <div className="flex items-center justify-between border-t border-zinc-200 p-3 text-sm dark:border-zinc-800">
-          <span className="truncate text-zinc-500">{user.username}</span>
+          <span className="min-w-0 flex-1 truncate text-zinc-500">{user.username}</span>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setSettingsOpen(true);
+            }}
+            className="mr-3 text-zinc-500 hover:underline"
+          >
+            Settings
+          </button>
           <button onClick={onLogout} className="text-zinc-500 hover:underline">
             Sign out
           </button>
@@ -421,6 +432,9 @@ export default function ChatShell({ user, onLogout }: Props) {
           onClose={() => setPresetsOpen(false)}
           onChanged={loadPresets}
         />
+      )}
+      {settingsOpen && (
+        <SettingsPanel user={user} onClose={() => setSettingsOpen(false)} onAccountDeleted={onAccountDeleted} />
       )}
     </div>
   );

@@ -19,6 +19,7 @@ from vero.providers.base import (
     Completion,
     ModelInfo,
     ProviderEvent,
+    StorageScope,
     TextDelta,
     TurnDone,
     TurnError,
@@ -117,7 +118,9 @@ class OpenAICompatProvider:
             return
         yield TurnDone(text="".join(parts))
 
-    async def complete(self, model: str, system_prompt: str, prompt: str) -> Completion:
+    async def complete(
+        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+    ) -> Completion:
         body = {
             "model": model,
             "messages": [

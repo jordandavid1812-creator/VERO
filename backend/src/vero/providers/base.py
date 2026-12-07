@@ -21,6 +21,16 @@ class ChatTurn:
     content: str
 
 
+@dataclass(frozen=True)
+class StorageScope:
+    """Whose data a provider call belongs to. Providers that keep local state (the
+    Claude Agent SDK writes transcripts to disk) file it per user and conversation,
+    so deleting a chat or an account can remove it."""
+
+    user_id: str
+    conversation_id: str
+
+
 @dataclass
 class ChatRequest:
     model: str  # provider-local model name
@@ -30,6 +40,7 @@ class ChatRequest:
     resume_session_id: str | None = None  # Claude Agent SDK session to continue
     max_turns: int = 8
     max_budget_usd: float = 0.5
+    scope: StorageScope | None = None
 
 
 @dataclass(frozen=True)
@@ -66,7 +77,9 @@ class ChatProvider(Protocol):
 
     def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]: ...
 
-    async def complete(self, model: str, system_prompt: str, prompt: str) -> Completion:
+    async def complete(
+        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+    ) -> Completion:
         """One-shot, tool-less completion (used for titles)."""
         ...
 

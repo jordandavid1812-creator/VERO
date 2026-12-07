@@ -40,11 +40,33 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   only its SHA-256. Cookies are `HttpOnly; Secure; SameSite=Lax`, and logout revokes the session.
   *Tests:* `test_session_token_not_stored_in_plaintext`, `test_login_logout_flow`.
 - ✅ **Login rate limiting**: 5 failures per minute per IP and per username, answered with `429`
-  and `Retry-After`. While limited, even the correct password is refused.
-  *Test:* `test_login_rate_limited`.
+  and `Retry-After`. While limited, even the correct password is refused. Limits are stored in
+  the database (keys sha256-hashed, so no raw IPs or usernames), so they **survive restarts**
+  and are shared by every API process. The same limiter covers setup, invite registration,
+  2FA codes and re-authentication. *Tests:* `test_login_rate_limited`,
+  `test_login_rate_limit_survives_restart`.
 - ✅ **Exposure:** the API container is never published; the web container binds to `127.0.0.1`.
-- ⏳ Invited users with admin/user roles and TOTP 2FA (planned; the `role` column and
-  `require_admin` dependency already exist).
+- ✅ **Invites:** other people join only through an invite link created by the owner or an
+  admin. Codes are 192-bit random, stored as sha256, single use (claimed atomically, so two
+  simultaneous sign-ups cannot share one), expire (72 h default) and can be revoked. The code
+  travels in the URL **fragment** (`/#invite=…`), which browsers never send to servers, so it
+  stays out of access logs and `Referer` headers.
+  *Tests:* `test_invite_register_single_use_and_hashed`, `test_expired_and_revoked_invites_rejected`.
+- ✅ **Roles never escalate:** admins can invite and remove only plain users; only the owner
+  creates admins or changes roles; the owner's role cannot be changed or removed; the role is
+  read from the database on every request, so a demotion applies at once. *Test:* `test_role_rules`.
+- ✅ **TOTP two-factor sign-in** (RFC 6238; implementation checked against the RFC's test
+  vectors). With 2FA on, a correct password only yields a short-lived (5 min) challenge, not a
+  session. Each challenge allows 5 tries, and code attempts are also rate-limited per user. A code
+  whose time step was already used is rejected, so a code seen once cannot be replayed. The seed is
+  stored **encrypted** (see T4). Ten single-use recovery codes are stored as hashes.
+  *Tests:* `test_totp_matches_rfc6238_vectors`, `test_totp_verify_drift_and_replay`,
+  `test_2fa_enrolment_login_and_replay`, `test_2fa_challenge_attempts_are_limited`,
+  `test_2fa_expired_challenge_rejected`, `test_recovery_code_signs_in_once`; E2E covers the full flow.
+- ✅ **Re-authentication for sensitive actions:** turning 2FA on or off, new recovery codes and
+  account deletion need the password (plus a 2FA code when on). A password change signs out
+  every other session. *Tests:* `test_disable_2fa_needs_password_and_code`,
+  `test_password_change_revokes_other_sessions`.
 
 ### T2. Cross-site attacks (CSRF, XSS, clickjacking)
 - ✅ **CSRF:** every state-changing `/api` request must echo the `vero_csrf` cookie in
@@ -68,7 +90,19 @@ Report vulnerabilities privately to the repository owner; do not open public iss
 - ✅ Every user-owned table has `user_id`, and every query filters on it. Another user's
   resources return `404` (not `403`), so their existence isn't revealed.
   *Tests:* `test_chats_are_scoped_to_owner`, `test_presets_are_scoped`.
-- ⏳ Data export and full account deletion (planned with multi-user support).
+- ✅ **Export:** a user can download everything Vero stores about them as JSON. Credentials
+  (password hash, 2FA seed, recovery-code hashes, session tokens) are never included, nor is
+  anyone else's data. The request is a CSRF-protected POST.
+  *Test:* `test_export_contains_own_data_only_and_no_credentials`.
+- ✅ **Full delete:** deleting an account (or an admin removing a user) erases the user's rows
+  through `ON DELETE CASCADE` (sessions, presets, chats, messages and their search index,
+  invites they created) and their own audit entries, leaving an anonymous tombstone with no id or
+  username. It also deletes the **Claude Agent SDK's local transcripts**. The SDK's CLI writes every
+  conversation, even a failed request, to `.jsonl` files on disk (verified with the real CLI), so
+  Vero gives each user their own SDK config directory and each chat its own working
+  directory. Deleting a chat or an account removes those files too.
+  *Tests:* `test_delete_account_erases_everything`, `test_deleting_chat_removes_its_transcripts`,
+  `test_purge_conversation_removes_only_that_chat`, `test_scoped_dirs_reject_path_tricks`.
 
 ### T4. Secret disclosure
 - ✅ Keys come only from the environment (`SecretStr`, never in reprs). The API never returns
@@ -78,7 +112,13 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   Provider errors reach the user as fixed, safe messages.
   *Tests:* `test_redact_removes_secrets`, `test_log_filter_redacts`,
   `test_claude_exception_is_safe_message`.
-- ⏳ Encrypted DB fields (Fernet, key from env) for secrets entered in the UI (M6, MCP servers).
+- ✅ **Encrypted DB fields:** secrets stored in the database (2FA seeds now, MCP credentials in M6)
+  are Fernet-encrypted (AES-128-CBC + HMAC-SHA256) with `VERO_SECRET_KEY`. If that variable is
+  unset, a key is generated once into `data/secret.key` (mode 0600, never overwritten). That
+  protects a leaked database file, but not a leaked copy of the whole data volume, so setting
+  the env var is the stronger option. If the key is lost, recovery codes (hashes, no key needed)
+  still let users in to reset 2FA.
+  *Tests:* `test_secret_box_roundtrip_and_key_file`, `test_lost_key_still_allows_recovery_codes`.
 
 ### T5. Agent escape and config injection (Claude Agent SDK)
 The Agent SDK runs the Claude Code CLI as a subprocess. **By default it loads the host's user
@@ -130,13 +170,19 @@ shell tools. Vero disables all of that explicitly:
 - ✅ The UI loads no third-party scripts or fonts (no Google Fonts; system font stack).
 
 ### T10. Auditability
-- ✅ Audit log entries for owner creation, logins, failed logins, failed setup attempts and
+- ✅ Audit log entries for owner creation, logins (with the factor used), failed logins, failed
+  setup, registration and re-authentication attempts, failed 2FA codes, 2FA on/off, password
+  changes, invites created and revoked, role changes, user removals, exports, deletions and
   preset changes.
 - ⏳ Tool approvals (M2), memory writes (M4) and settings changes (M7).
 
-## Known gaps at M1
-- The login rate limiter is in memory (one API process). It resets on restart and isn't shared
-  across replicas.
+## Known gaps (as of M1.5)
+- There is no self-service password reset: there is no email. A user who forgets their password
+  must be removed and invited again. An owner who forgets theirs must reset the database.
+- Admins see every user's username, which they need in order to manage users.
+- Chats created before M1.5 used a shared Agent SDK directory, and their transcripts can't be
+  linked to a user automatically. Deleting `data/claude-home/projects` removes them.
+- The data export is JSON only; there is no import yet.
 - `VERO_COOKIE_SECURE=false` exists for plain-HTTP LAN setups. It weakens session protection;
   prefer HTTPS.
 - `docker compose` files are written and their build steps were reproduced outside Docker, but

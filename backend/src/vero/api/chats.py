@@ -27,6 +27,7 @@ from vero.services.chat import (
     get_owned_conversation,
 )
 from vero.services.search import search_chats
+from vero.services.transcripts import purge_conversation
 
 router = APIRouter(prefix="/api", tags=["chats"])
 
@@ -155,11 +156,17 @@ def patch_chat(
 
 @router.delete("/chats/{cid}", status_code=204)
 def delete_chat(
-    cid: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+    cid: str,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> None:
     conv = _owned(db, user, cid)
     db.delete(conv)
     db.commit()
+    # Also erase the Agent SDK's on-disk transcripts for this chat.
+    settings = request.app.state.settings
+    purge_conversation(settings.claude_home, settings.claude_cwd, user.id, cid)
 
 
 def _sse(event: dict[str, Any]) -> str:

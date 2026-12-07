@@ -11,6 +11,7 @@ from vero.providers.base import (
     Completion,
     ModelInfo,
     ProviderEvent,
+    StorageScope,
     TextDelta,
     TurnDone,
     TurnError,
@@ -52,7 +53,9 @@ class FakeProvider:
             yield TextDelta(reply[i : i + 8])
         yield TurnDone(text=reply, cost_usd=0.001, session_id=f"fake-session-{len(self.requests)}")
 
-    async def complete(self, model: str, system_prompt: str, prompt: str) -> Completion:
+    async def complete(
+        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+    ) -> Completion:
         first_line = prompt.split("User:", 1)[-1].strip().splitlines()[0]
         words = first_line.split()[:5]
         return Completion(text='"' + " ".join(words).title() + '"', cost_usd=0.0001)

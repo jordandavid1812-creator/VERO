@@ -14,7 +14,14 @@ from sqlalchemy.orm import Session
 from vero.config import Settings
 from vero.db import Database
 from vero.models import Conversation, Message, Preset, utcnow
-from vero.providers.base import ChatRequest, ChatTurn, TextDelta, TurnDone, TurnError
+from vero.providers.base import (
+    ChatRequest,
+    ChatTurn,
+    StorageScope,
+    TextDelta,
+    TurnDone,
+    TurnError,
+)
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 
 log = logging.getLogger("vero.chat")
@@ -148,6 +155,7 @@ class ChatService:
                     resume_session_id=resume,
                     max_turns=self.settings.max_turns,
                     max_budget_usd=self.settings.max_budget_usd,
+                    scope=StorageScope(user_id, conv.id),
                 ),
             }
 
@@ -280,7 +288,10 @@ class ChatService:
             provider, local_model = self.registry.resolve(model_id)
             prompt = f"User: {first_user[:2000]}\n\nAssistant: {reply[:1000]}"
             result = await asyncio.wait_for(
-                provider.complete(local_model, TITLE_SYSTEM_PROMPT, prompt), timeout=60
+                provider.complete(
+                    local_model, TITLE_SYSTEM_PROMPT, prompt, StorageScope(user_id, cid)
+                ),
+                timeout=60,
             )
             title, cost = clean_title(result.text), result.cost_usd
         except (UnknownModelError, Exception) as exc:

@@ -10,19 +10,19 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
-from vero.api import auth, chats, models_api, presets
+from vero.api import account, admin, auth, chats, models_api, presets
 from vero.config import Settings, get_settings
 from vero.db import Database
 from vero.migrate import upgrade_to_head
 from vero.models import User
 from vero.providers.registry import ProviderRegistry, build_registry
+from vero.security.crypto import load_secret_box
 from vero.security.csrf import CSRFMiddleware
 from vero.security.headers import SecurityHeadersMiddleware
-from vero.security.ratelimit import RateLimiter
+from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
+from vero.services.accounts import issue_setup_token
 from vero.services.chat import ChatService
-
-log = logging.getLogger("vero")
 
 
 def create_app(
@@ -57,8 +57,10 @@ def create_app(
     app.state.db = db
     app.state.registry = registry
     app.state.chat = ChatService(db, registry, settings)
-    app.state.login_limiter = RateLimiter(
-        settings.login_max_attempts, settings.login_window_seconds
+    app.state.secret_box = load_secret_box(settings)
+    # Stored in the DB: limits survive restarts and are shared across API processes.
+    app.state.login_limiter = DbRateLimiter(
+        db, settings.login_max_attempts, settings.login_window_seconds
     )
     app.state.setup_token = _setup_token(settings, db)
 
@@ -67,6 +69,8 @@ def create_app(
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
 
     app.include_router(auth.router)
+    app.include_router(account.router)
+    app.include_router(admin.router)
     app.include_router(chats.router)
     app.include_router(presets.router)
     app.include_router(models_api.router)
@@ -79,13 +83,12 @@ def create_app(
 
 
 def _setup_token(settings: Settings, db: Database) -> str:
-    """First-run token required to create the owner, so nobody else on the
-    network can claim a fresh instance. Logged once while no user exists."""
-    if settings.setup_token:
-        return settings.setup_token.get_secret_value()
-    token = secrets.token_urlsafe(18)
+    """First-run code required to create the owner, so nobody else on the network can
+    claim a fresh instance. Logged only while no user exists."""
     with db.session() as s:
         if (s.scalar(select(func.count()).select_from(User)) or 0) == 0:
-            # Phrased without "token:" so the log redaction filter leaves it readable.
-            log.warning("FIRST-RUN SETUP CODE (needed to create the owner account) >>> %s", token)
-    return token
+            return issue_setup_token(settings)
+    # Owner exists: setup is closed; keep an unguessable value anyway.
+    if settings.setup_token:
+        return settings.setup_token.get_secret_value()
+    return secrets.token_urlsafe(18)

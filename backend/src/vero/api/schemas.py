@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -39,10 +39,113 @@ class LoginIn(In):
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
+OtpCode = Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=32)]
+
+
 class UserOut(BaseModel):
     id: str
     username: str
     role: str
+
+
+class LoginOut(BaseModel):
+    """Either a signed-in user, or a pending second-factor challenge."""
+
+    user: UserOut | None
+    mfa_required: bool = False
+    mfa_token: str | None = None
+
+
+class MfaLoginIn(In):
+    mfa_token: str = Field(min_length=10, max_length=128)
+    code: OtpCode
+
+
+class RegisterIn(In):
+    invite_code: str = Field(min_length=10, max_length=128)
+    username: Username
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+
+
+# -- account --------------------------------------------------------------------------
+class AccountOut(BaseModel):
+    id: str
+    username: str
+    role: str
+    created_at: datetime
+    totp_enabled: bool
+    recovery_codes_left: int
+
+
+class PasswordChangeIn(In):
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+
+
+class ReauthIn(In):
+    """Re-authentication for sensitive actions: password, plus a 2FA code if enabled."""
+
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    code: OtpCode | None = None
+
+
+class TotpSetupOut(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+class TotpEnableIn(In):
+    code: OtpCode
+
+
+class RecoveryCodesOut(BaseModel):
+    recovery_codes: list[str]
+
+
+class AccountDeleteIn(ReauthIn):
+    confirm: Literal["DELETE"]
+
+
+class ExportOut(BaseModel):
+    format: str
+    version: int
+    exported_at: datetime
+    user: dict[str, Any]
+    presets: list[dict[str, Any]]
+    conversations: list[dict[str, Any]]
+    audit_log: list[dict[str, Any]]
+
+
+# -- admin --------------------------------------------------------------------------------
+class AdminUserOut(BaseModel):
+    id: str
+    username: str
+    role: str
+    created_at: datetime
+    totp_enabled: bool
+
+
+class RolePatch(In):
+    role: Literal["admin", "user"]
+
+
+class InviteIn(In):
+    role: Literal["admin", "user"] = "user"
+    expires_hours: int | None = Field(default=None, ge=1, le=24 * 30)
+
+
+class InviteOut(BaseModel):
+    id: str
+    role: str
+    created_by: str | None
+    created_at: datetime
+    expires_at: datetime
+    used_at: datetime | None
+    status: Literal["pending", "used", "expired"]
+
+
+class InviteCreatedOut(InviteOut):
+    code: str  # shown once; only its hash is stored
 
 
 class AuthStatusOut(BaseModel):

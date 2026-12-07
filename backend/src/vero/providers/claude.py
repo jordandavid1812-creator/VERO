@@ -23,12 +23,14 @@ from vero.providers.base import (
     Completion,
     ModelInfo,
     ProviderEvent,
+    StorageScope,
     TextDelta,
     TurnDone,
     TurnError,
     render_history_block,
 )
 from vero.security.redact import redact
+from vero.services.transcripts import scoped_dirs
 
 log = logging.getLogger("vero.providers.claude")
 
@@ -83,12 +85,16 @@ class ClaudeProvider:
         max_budget_usd: float | None,
         resume: str | None,
         partial: bool,
+        scope: StorageScope | None = None,
     ) -> Any:
         from claude_agent_sdk import ClaudeAgentOptions
 
-        self._claude_home.mkdir(parents=True, exist_ok=True)
-        self._cwd.mkdir(parents=True, exist_ok=True)
-        env = {"CLAUDE_CONFIG_DIR": str(self._claude_home)}
+        # Per-user config dir and per-conversation cwd: the CLI files each transcript
+        # under <config>/projects/<cwd>, so a chat's or user's transcripts can be erased.
+        home, cwd = scoped_dirs(self._claude_home, self._cwd, scope)
+        home.mkdir(parents=True, exist_ok=True)
+        cwd.mkdir(parents=True, exist_ok=True)
+        env = {"CLAUDE_CONFIG_DIR": str(home)}
         if self._api_key:
             env["ANTHROPIC_API_KEY"] = self._api_key
         return ClaudeAgentOptions(
@@ -104,7 +110,7 @@ class ClaudeProvider:
             max_budget_usd=max_budget_usd,
             include_partial_messages=partial,
             resume=resume,
-            cwd=str(self._cwd),
+            cwd=str(cwd),
             env=env,
             client_app="vero/0.1.0",
             stderr=lambda line: log.debug("claude-cli: %s", redact(line)),
@@ -129,6 +135,7 @@ class ClaudeProvider:
             max_budget_usd=request.max_budget_usd,
             resume=request.resume_session_id,
             partial=True,
+            scope=request.scope,
         )
         streamed: list[str] = []
         final_blocks: list[str] = []
@@ -180,7 +187,9 @@ class ClaudeProvider:
             return
         yield TurnError("The model ended without a result.")
 
-    async def complete(self, model: str, system_prompt: str, prompt: str) -> Completion:
+    async def complete(
+        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+    ) -> Completion:
         options = self.build_options(
             model=model,
             system_prompt=system_prompt,
@@ -188,6 +197,7 @@ class ClaudeProvider:
             max_budget_usd=None,
             resume=None,
             partial=False,
+            scope=scope,
         )
         async with self._client(options) as client:
             await client.query(prompt)

@@ -2,6 +2,31 @@
 
 export type User = { id: string; username: string; role: string };
 export type AuthStatus = { setup_required: boolean; user: User | null };
+export type LoginResult = { user: User | null; mfa_required: boolean; mfa_token: string | null };
+export type Account = {
+  id: string;
+  username: string;
+  role: string;
+  created_at: string;
+  totp_enabled: boolean;
+  recovery_codes_left: number;
+};
+export type AdminUser = {
+  id: string;
+  username: string;
+  role: string;
+  created_at: string;
+  totp_enabled: boolean;
+};
+export type Invite = {
+  id: string;
+  role: string;
+  created_by: string | null;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+  status: "pending" | "used" | "expired";
+};
 export type ModelInfo = { id: string; provider: string; label: string };
 export type Chat = {
   id: string;
@@ -88,7 +113,39 @@ export const api = {
   setup: (username: string, password: string, setup_token: string) =>
     request<User>("POST", "/api/auth/setup", { username, password, setup_token }),
   login: (username: string, password: string) =>
-    request<User>("POST", "/api/auth/login", { username, password }),
+    request<LoginResult>("POST", "/api/auth/login", { username, password }),
+  loginMfa: (mfa_token: string, code: string) =>
+    request<LoginResult>("POST", "/api/auth/login/mfa", { mfa_token, code }),
+  register: (invite_code: string, username: string, password: string) =>
+    request<User>("POST", "/api/auth/register", { invite_code, username, password }),
+  account: () => request<Account>("GET", "/api/account"),
+  changePassword: (current_password: string, new_password: string) =>
+    request<void>("POST", "/api/account/password", { current_password, new_password }),
+  totpSetup: (password: string) =>
+    request<{ secret: string; otpauth_uri: string }>("POST", "/api/account/2fa/setup", { password }),
+  totpEnable: (code: string) =>
+    request<{ recovery_codes: string[] }>("POST", "/api/account/2fa/enable", { code }),
+  totpDisable: (password: string, code: string) =>
+    request<void>("POST", "/api/account/2fa/disable", { password, code }),
+  newRecoveryCodes: (password: string, code: string) =>
+    request<{ recovery_codes: string[] }>("POST", "/api/account/2fa/recovery-codes", {
+      password,
+      code,
+    }),
+  deleteAccount: (password: string, code: string | null) =>
+    request<void>("POST", "/api/account/delete", {
+      password,
+      ...(code ? { code } : {}),
+      confirm: "DELETE",
+    }),
+  users: () => request<AdminUser[]>("GET", "/api/admin/users"),
+  setRole: (id: string, role: "admin" | "user") =>
+    request<AdminUser>("PATCH", `/api/admin/users/${id}`, { role }),
+  removeUser: (id: string) => request<void>("DELETE", `/api/admin/users/${id}`),
+  invites: () => request<Invite[]>("GET", "/api/admin/invites"),
+  createInvite: (role: "admin" | "user") =>
+    request<Invite & { code: string }>("POST", "/api/admin/invites", { role }),
+  revokeInvite: (id: string) => request<void>("DELETE", `/api/admin/invites/${id}`),
   logout: () => request<void>("POST", "/api/auth/logout"),
   models: () => request<{ models: ModelInfo[]; default: string | null }>("GET", "/api/models"),
   chats: () => request<Chat[]>("GET", "/api/chats"),
@@ -106,6 +163,24 @@ export const api = {
     request<Preset>("PATCH", `/api/presets/${id}`, body),
   deletePreset: (id: string) => request<void>("DELETE", `/api/presets/${id}`),
 };
+
+/** POST the export request and save the JSON file the API returns. */
+export async function downloadExport(): Promise<void> {
+  const res = await fetch("/api/account/export", {
+    method: "POST",
+    headers: { "x-csrf-token": csrfToken() },
+    credentials: "same-origin",
+  });
+  if (!res.ok) throw new ApiError(res.status, await errorText(res));
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "vero-export.json";
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export type StreamEvent =
   | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string } }

@@ -47,9 +47,14 @@ class Settings(BaseSettings):
     trust_forwarded_for: bool = False
 
     setup_token: SecretStr | None = None
+    # Fernet key for secrets stored in the DB (TOTP seeds, later MCP credentials).
+    # If unset, a key is generated once into <data_dir>/secret.key (mode 0600).
+    secret_key: SecretStr | None = None
 
     login_max_attempts: int = Field(default=5, ge=1)
     login_window_seconds: int = Field(default=60, ge=1)
+    invite_ttl_hours: int = Field(default=72, ge=1, le=24 * 30)
+    mfa_challenge_seconds: int = Field(default=300, ge=30, le=3600)
 
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "VERO_ANTHROPIC_API_KEY")
