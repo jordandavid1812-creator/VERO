@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     enable_memory: bool = True
     # Runs scheduled tasks in the API process (one claim per run, so several processes are safe).
     enable_scheduler: bool = True
+    # Google sign-in for Gmail and Calendar (your own OAuth client; off when unset).
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
     # Saved memories per user, and proposals waiting for review.
     memory_max_items: int = Field(default=300, ge=1, le=5_000)
     memory_max_pending: int = Field(default=20, ge=1, le=200)

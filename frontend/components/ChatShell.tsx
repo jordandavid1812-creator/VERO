@@ -343,6 +343,23 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     url.searchParams.delete("connected");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   }, []);
+  // After connecting Google, the server sends the browser back to /?integration=google&result=…
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("integration") !== "google") return;
+    const result = url.searchParams.get("result");
+    const message = (url.searchParams.get("message") ?? "").slice(0, 200);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotice(
+      result === "connected"
+        ? "Google is connected. Vero can read your email and calendar; sending and booking always ask you first."
+        : result === "declined"
+          ? "Google wasn't connected (you declined)."
+          : `Google wasn't connected. ${message}`,
+    );
+    for (const k of ["integration", "result", "message"]) url.searchParams.delete(k);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, []);
   const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);

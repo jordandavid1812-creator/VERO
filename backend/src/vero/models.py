@@ -435,6 +435,38 @@ class ScheduledTask(Base):
     )
 
 
+class ConnectedAccount(Base):
+    """A user's account at another service (Google). Tokens are encrypted with the server's
+    secret key; `scopes` are the ones the service actually granted."""
+
+    __tablename__ = "connected_accounts"
+    __table_args__ = (UniqueConstraint("user_id", "provider", name="uq_accounts_user_provider"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(16))
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    tokens: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class OAuthState(Base):
+    """A sign-in in progress: one use, 10 minutes. `id` is the SHA-256 of the state."""
+
+    __tablename__ = "oauth_states"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(16))
+    verifier: Mapped[str] = mapped_column(Text)  # PKCE verifier, encrypted
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Watcher(Base):
     """A web page Vero checks on a timer: for any change, a price below a threshold, or a
     keyword appearing. Pages are compared as text; no model ever reads them."""

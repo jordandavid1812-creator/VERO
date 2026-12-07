@@ -19,6 +19,7 @@ from vero.agent.permissions import MODES, Mode, Rule
 from vero.agent.runtime import ToolRuntime, Unattended, wrap_untrusted
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
+from vero.agent.tools.google_tools import account_tools
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
 from vero.agent.tools.skills import SKILL_USE
 from vero.config import Settings
@@ -598,6 +599,7 @@ class ChatService:
         s = self.settings
         user = db.get(User, user_id)
         connected = self.mcp.specs_for(user.role if user else None) if self.mcp else {}
+        connected = {**connected, **account_tools(self.db, user_id)}
         tools = tools_for_chat(s, preset_tools, connected)
         if not memory_on:
             tools = {n: t for n, t in tools.items() if n not in MEMORY_TOOL_NAMES}

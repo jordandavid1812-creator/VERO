@@ -51,6 +51,7 @@ class ToolContext:
     # Injectable for tests; None means the real implementation.
     search: SearchBackend | None = None
     fetch_backend: SafeNetworkBackend | None = None
+    google_transport: Any = None  # httpx transport for Google calls (tests)
     extra: dict[str, Any] = field(default_factory=dict)
 
 

@@ -4,6 +4,12 @@ import { useState } from "react";
 import type { PendingApproval, ToolStep } from "@/lib/api";
 
 const LABELS: Record<string, string> = {
+  email_search: "Searched your email",
+  email_read: "Read an email",
+  email_draft: "Saved an email draft",
+  email_send: "Send an email",
+  calendar_list: "Looked at your calendar",
+  calendar_create: "Create a calendar event",
   web_search: "Searched the web",
   web_fetch: "Read a web page",
   calculator: "Calculated",
@@ -171,6 +177,59 @@ type CardProps = {
   onDecide: (decision: "allow" | "deny", remember: boolean) => Promise<void>;
 };
 
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").join(", ") : "");
+
+function when(v: unknown): string {
+  const s = str(v);
+  const d = new Date(s);
+  return s && !Number.isNaN(d.getTime())
+    ? `${d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} (${s})`
+    : s;
+}
+
+/** The exact email or event an approval would send or create, written out in full. */
+export function ActionPreview({ tool, input }: { tool: string; input: Record<string, unknown> }) {
+  const row = (label: string, value: string) =>
+    value ? (
+      <div className="flex gap-2">
+        <dt className="w-16 shrink-0 text-zinc-500">{label}</dt>
+        <dd className="min-w-0 break-words">{value}</dd>
+      </div>
+    ) : null;
+  if (tool === "email_send" || tool === "email_draft") {
+    return (
+      <div data-testid="action-preview" className="mb-2 space-y-1 rounded-xl bg-black/30 p-2.5 text-xs text-zinc-200">
+        <dl className="space-y-0.5">
+          {row("To", list(input.to))}
+          {row("Cc", list(input.cc))}
+          {row("Subject", str(input.subject))}
+        </dl>
+        <p className="whitespace-pre-wrap break-words border-t border-white/10 pt-1.5">{str(input.body)}</p>
+      </div>
+    );
+  }
+  if (tool === "calendar_create") {
+    const invites = list(input.attendees);
+    return (
+      <div data-testid="action-preview" className="mb-2 space-y-1 rounded-xl bg-black/30 p-2.5 text-xs text-zinc-200">
+        <dl className="space-y-0.5">
+          {row("Event", str(input.title))}
+          {row("Starts", when(input.start))}
+          {row("Ends", when(input.end))}
+          {row("Where", str(input.location))}
+          {row("Invites", invites)}
+        </dl>
+        {str(input.description) && (
+          <p className="whitespace-pre-wrap break-words border-t border-white/10 pt-1.5">{str(input.description)}</p>
+        )}
+        {invites && <p className="text-amber-200">Google will email an invitation to each person invited.</p>}
+      </div>
+    );
+  }
+  return null;
+}
+
 export function ApprovalCard({ approval, onDecide }: CardProps) {
   const [busy, setBusy] = useState(false);
   const domain =
@@ -210,6 +269,7 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
       <p className="mb-1 text-xs text-zinc-600 dark:text-zinc-400" data-testid="approval-risk">
         {RISK_TEXT[approval.risk ?? "exec"]}
       </p>
+      <ActionPreview tool={approval.tool} input={approval.input} />
       <details className="mb-2">
         <summary className="cursor-pointer text-xs text-zinc-500">Show details</summary>
         <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-white/70 p-2 text-xs dark:bg-black/30">

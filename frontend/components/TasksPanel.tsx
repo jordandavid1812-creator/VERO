@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type PendingAction, type Reviews, type ScheduledTask, type TaskRun } from "@/lib/api";
 import { errText } from "./KnowledgePanel";
+import { ActionPreview } from "./ToolSteps";
 
 type Props = { onClose: () => void; onChanged?: () => void; onOpenChat?: (id: string) => void };
 
@@ -57,9 +58,13 @@ function ActionCard({ a, busy, onApprove, onDeny }: { a: PendingAction; busy: bo
           trying to steer Vero.
         </p>
       )}
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-2.5 text-xs text-zinc-200">
-        {JSON.stringify(a.input, null, 2)}
-      </pre>
+      {["email_send", "email_draft", "calendar_create"].includes(a.tool) ? (
+        <ActionPreview tool={a.tool} input={a.input} />
+      ) : (
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-2.5 text-xs text-zinc-200">
+          {JSON.stringify(a.input, null, 2)}
+        </pre>
+      )}
       <div className="flex gap-2">
         <button type="button" disabled={busy} onClick={onApprove} className="vero-primary rounded-full px-3 py-1 text-xs disabled:opacity-50">
           Approve

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from vero.agent.permissions import MODES, Mode, Rule, evaluate
 from vero.agent.runtime import TOOL_TIMEOUT, Unattended, urls_in
 from vero.agent.tools.base import ToolContext, ToolError, ToolInputError
+from vero.agent.tools.google_tools import BY_SERVICE, account_tools
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
 from vero.config import Settings
 from vero.db import Database
@@ -96,6 +97,14 @@ def _name(prompt: str) -> str:
     return (name[:1].upper() + name[1:])[:120] + ("…" if len(words) > 7 else "")
 
 
+def account_tools_of(db: Session, user_id: str) -> dict[str, Any]:
+    from vero.integrations.google import get_account, services_of
+
+    account = get_account(db, user_id)
+    scopes = list(account.scopes or []) if account is not None else []
+    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE[svc]}
+
+
 def _check(db: Session, settings: Settings, user: User, data: TaskInput) -> Schedule:
     prompt = data.prompt.strip()
     if not prompt:
@@ -108,7 +117,7 @@ def _check(db: Session, settings: Settings, user: User, data: TaskInput) -> Sche
         sched = parse_schedule(data.schedule, data.timezone)
     except ScheduleError as exc:
         raise TaskError(str(exc)) from None
-    offered = tools_for_chat(settings, None)
+    offered = tools_for_chat(settings, None, account_tools_of(db, user.id))
     unknown = [t for t in data.tools or [] if t not in offered]
     if unknown:
         raise TaskError(f"These tools aren't available: {', '.join(unknown)}")
@@ -401,6 +410,7 @@ async def carry_out(chat: ChatService, user_id: str, action_id: str) -> PendingA
             raise TaskError("This action was already decided.")
         user = db.get(User, user_id)
         connected = chat.mcp.specs_for(user.role if user else None) if chat.mcp else {}
+        connected = {**connected, **account_tools(chat.db, user_id)}
         tools = tools_for_chat(settings, None, connected)
         memory_on = settings.enable_memory and bool(
             user and chat.prefs.value(db, user, "memory.enabled")

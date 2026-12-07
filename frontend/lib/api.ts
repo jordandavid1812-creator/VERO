@@ -168,6 +168,9 @@ export type TaskBody = {
   timezone?: string;
   model?: string | null;
 };
+export type Integrations = {
+  google: { available: boolean; connected: boolean; email: string | null; services: string[]; scopes: string[] };
+};
 export type WatchKind = "change" | "price" | "keyword";
 export type Watcher = {
   id: string;
@@ -566,6 +569,10 @@ export const api = {
   rejectMemory: (id: string) => request<void>("POST", `/api/memory/${id}/reject`),
   deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
   clearMemories: () => request<void>("DELETE", "/api/memory"),
+  integrations: () => request<Integrations>("GET", "/api/integrations"),
+  startGoogle: (services: ("email" | "calendar")[]) =>
+    request<{ url: string }>("POST", "/api/integrations/google/start", { services }),
+  disconnectGoogle: () => request<{ revoked: boolean }>("DELETE", "/api/integrations/google"),
   tasks: () => request<ScheduledTask[]>("GET", "/api/tasks"),
   reviews: () => request<Reviews>("GET", "/api/reviews"),
   setReview: (kind: "daily" | "weekly", body: { enabled: boolean; time: string; day?: string | null; timezone: string }) =>

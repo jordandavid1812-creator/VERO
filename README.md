@@ -115,6 +115,7 @@ vero/
 | Proactive | Scheduled tasks in plain language ("every weekday at 7am, brief me on …", "tomorrow at 9", "every 2 hours", or cron), in your time zone, daylight saving handled. Run history with output and cost, retries (2 min, then 4), pause, edit, run now, delete | ✅ Proactive 1 |
 | Proactive | Watchers: check a page every 15 minutes to once a day for any change (new lines shown), a price below a number (optionally near some words), or a word appearing. Told once per change; news is counted in the sidebar | ✅ Proactive 2 |
 | Proactive | Daily and weekly reviews (optional, in the Tasks panel): what you did, open and overdue to-dos, deadlines in the next 14 days, memory and graph suggestions, approvals and watcher news waiting, and 2 to 4 suggested next steps | ✅ Proactive 3 |
+| Connected | Gmail and Google Calendar (your own Google OAuth client): search and read mail, save drafts, list events; **sending an email and creating an event always ask you first** and show the exact message or event. Least-privilege scopes, tokens encrypted on the server, refreshed server-side, revoked on disconnect | ✅ Proactive 4 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration
@@ -162,6 +163,8 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_ENABLE_MEMORY` | `true` | Long-term memory (each user can also switch it off in the Memory panel) |
 | `VERO_MEMORY_MAX_ITEMS` / `VERO_MEMORY_MAX_PENDING` | `300` / `20` | Saved memories, and suggestions waiting for review, per user |
 | `VERO_MEMORY_PROMPT_CHARS` | `6000` | Characters of saved memories put into each chat (newest first; the rest via `memory_search`) |
+| `VERO_ENABLE_SCHEDULER` | `true` | Run scheduled tasks, reviews and watchers in the API process |
+| `VERO_GOOGLE_CLIENT_ID` / `VERO_GOOGLE_CLIENT_SECRET` | – | Your Google OAuth client, for Gmail and Calendar (see below). Off when unset |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
 
 ### Connections (MCP), hooks and skills
@@ -304,6 +307,24 @@ no tool steps, sources, memories or file contents, and no later messages. Only a
 the link is stored, so it can't be shown again. Links expire (at most `sharing.max_days`),
 can be stopped by their owner or the server owner, and stop working at once if sharing is
 turned off or narrowed. Shared pages are sent with `noindex` and `no-referrer`.
+
+### Gmail and Google Calendar
+
+Each person connects their own Google account in **Settings → Connected accounts**. The server
+needs one Google OAuth client, which you create (Vero never uses a shared one):
+
+1. In the Google Cloud console, create a project and enable the **Gmail API** and the
+   **Google Calendar API**.
+2. Set up the OAuth consent screen (type *External* is fine for personal use; add yourself
+   and your family as test users while the app is in testing).
+3. Create an OAuth client ID of type **Web application** with the authorised redirect URI
+   `<VERO_PUBLIC_ORIGIN>/api/integrations/google/callback`
+   (e.g. `https://vero.example.com/api/integrations/google/callback`).
+4. Put the client ID and secret in `.env` as `VERO_GOOGLE_CLIENT_ID` and
+   `VERO_GOOGLE_CLIENT_SECRET`, and restart.
+
+Scopes asked for: `openid email`; for Gmail `gmail.readonly` + `gmail.compose`; for Calendar
+`calendar.events`. Only the boxes the person ticks are asked for.
 
 ### Tools and permissions
 
