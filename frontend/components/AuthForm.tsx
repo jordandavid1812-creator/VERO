@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { api, ApiError, ensureCsrf, type User } from "@/lib/api";
+import Orb from "./Orb";
 
 export type AuthMode = "setup" | "login" | "register";
 type Props = { mode: AuthMode; inviteCode?: string; onDone: (user: User) => void };
@@ -59,14 +60,25 @@ export default function AuthForm({ mode, inviteCode, onDone }: Props) {
   }
 
   const input =
-    "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 outline-none focus:border-blue-500 dark:border-zinc-700";
+    "w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-zinc-100 outline-none transition placeholder:text-zinc-500 focus:border-violet-400/70 focus:bg-white/[0.06]";
 
   return (
-    <main className="flex min-h-full items-center justify-center p-6">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4" aria-label={mfaToken ? "two-factor" : mode}>
-        <div>
-          <h1 className="text-2xl font-semibold">Vero</h1>
-          <p className="text-sm text-zinc-500">
+    <main className="flex min-h-full flex-col items-center justify-center p-6">
+      <Orb className="-mb-6 h-40 w-40 sm:h-48 sm:w-48" />
+      <form
+        onSubmit={submit}
+        className="vero-sheet vero-rise w-full max-w-sm space-y-4 rounded-3xl p-6"
+        aria-label={mfaToken ? "two-factor" : mode}
+      >
+        <div className="text-center">
+          <div className="mb-3 flex justify-center">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0b0e1c] shadow-[0_0_24px_-6px_rgba(124,58,237,0.8)] ring-1 ring-white/10">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/vero-mark.png" alt="" className="h-6 w-6 object-contain" />
+            </span>
+          </div>
+          <h1 className="text-2xl font-semibold tracking-[0.18em]">VERO</h1>
+          <p className="mt-1 text-sm text-zinc-400">
             {mfaToken
               ? "Enter the 6-digit code from your authenticator app, or a recovery code."
               : COPY[mode].intro}
@@ -74,7 +86,7 @@ export default function AuthForm({ mode, inviteCode, onDone }: Props) {
         </div>
         {mfaToken ? (
           <label className="block space-y-1">
-            <span className="text-sm">Authentication code</span>
+            <span className="text-sm text-zinc-300">Authentication code</span>
             <input
               className={input}
               name="code"
@@ -89,7 +101,7 @@ export default function AuthForm({ mode, inviteCode, onDone }: Props) {
         ) : (
           <>
             <label className="block space-y-1">
-              <span className="text-sm">Username</span>
+              <span className="text-sm text-zinc-300">Username</span>
               <input
                 className={input}
                 name="username"
@@ -100,7 +112,7 @@ export default function AuthForm({ mode, inviteCode, onDone }: Props) {
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-sm">Password</span>
+              <span className="text-sm text-zinc-300">Password</span>
               <input
                 className={input}
                 name="password"
@@ -115,7 +127,7 @@ export default function AuthForm({ mode, inviteCode, onDone }: Props) {
             </label>
             {mode === "setup" && (
               <label className="block space-y-1">
-                <span className="text-sm">Setup code</span>
+                <span className="text-sm text-zinc-300">Setup code</span>
                 <input
                   className={input}
                   name="setup_token"
@@ -129,14 +141,14 @@ export default function AuthForm({ mode, inviteCode, onDone }: Props) {
           </>
         )}
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
             {error}
           </p>
         )}
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+          className="vero-primary w-full rounded-xl px-4 py-2.5 font-semibold"
         >
           {mfaToken ? "Verify" : COPY[mode].submit}
         </button>

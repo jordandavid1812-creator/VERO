@@ -34,8 +34,8 @@ export default function VeroApp() {
     return (
       <main className="flex h-full items-center justify-center p-6 text-center">
         <div>
-          <p className="mb-4 text-red-600">{error}</p>
-          <button className="rounded-lg border px-4 py-2" onClick={() => void refresh()}>
+          <p className="mb-4 text-red-300">{error}</p>
+          <button className="vero-chip rounded-xl px-4 py-2" onClick={() => void refresh()}>
             Retry
           </button>
         </div>
@@ -43,7 +43,12 @@ export default function VeroApp() {
     );
   }
   if (!status) {
-    return <main className="flex h-full items-center justify-center text-zinc-500">Loading…</main>;
+    return (
+      <main className="flex h-full flex-col items-center justify-center gap-4" aria-busy="true">
+        <span aria-hidden="true" className="orb-mini h-12 w-12" data-live="true" />
+        <span className="shimmer text-sm font-medium">Loading…</span>
+      </main>
+    );
   }
   if (!status.user) {
     const mode = status.setup_required ? "setup" : inviteCode ? "register" : "login";

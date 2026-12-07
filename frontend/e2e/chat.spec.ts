@@ -45,7 +45,7 @@ test("main chat flow: stream, title, history, markdown, search, presets, logout"
 
   // 5) search across chats
   await openSidebarIfMobile(page);
-  await page.getByRole("button", { name: "+ New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await expect(page.getByTestId("chat-title")).toHaveText("New chat");
   await openSidebarIfMobile(page);
   await page.getByLabel("Search chats").fill(stamp);
@@ -65,7 +65,7 @@ test("main chat flow: stream, title, history, markdown, search, presets, logout"
   await expect(page.getByRole("dialog", { name: "Presets" })).toContainText(`Pirate ${stamp}`);
   await page.getByRole("button", { name: "Close presets" }).click();
   await openSidebarIfMobile(page);
-  await page.getByRole("button", { name: "+ New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByLabel("Preset", { exact: true }).selectOption({ label: `Pirate ${stamp}` });
   await page.getByLabel("Model", { exact: true }).selectOption("fake:echo");
   await page.getByLabel("Message", { exact: true }).fill("ahoy");

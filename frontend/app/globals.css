@@ -1,22 +1,47 @@
 @import "tailwindcss";
 @import "highlight.js/styles/github-dark.css";
 
+/*
+ * Vero design system ("night sky"): dark-first, deep navy with blue-violet light.
+ * See .claude/skills/vero-ui/SKILL.md for the rules behind these tokens.
+ * The html element carries class="dark", so every dark: style applies.
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #18181b;
+  color-scheme: dark;
+  --background: #060814;
+  --foreground: #e6e9f8;
+  --accent-1: #3b82f6; /* blue */
+  --accent-2: #7c3aed; /* violet */
+  --accent-3: #22d3ee; /* cyan, used sparingly */
+  --surface: rgb(255 255 255 / 0.04);
+  --surface-strong: rgb(14 17 36 / 0.92);
+  --hairline: rgb(255 255 255 / 0.09);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0b0b0f;
-    --foreground: #e4e4e7;
-  }
+/* Neutral greys are re-tinted towards navy so every panel matches without edits. */
+@theme {
+  --color-zinc-50: #f4f6ff;
+  --color-zinc-100: #e6e9f8;
+  --color-zinc-200: #cfd5ee;
+  --color-zinc-300: #b3bbdd;
+  --color-zinc-400: #99a2c8;
+  --color-zinc-500: #8089b2;
+  --color-zinc-600: #5c6590;
+  --color-zinc-700: #2c3358;
+  --color-zinc-800: #1c2244;
+  --color-zinc-900: #11152d;
+  --color-zinc-950: #0a0d1f;
+  --color-blue-500: #7b84ff;
+  --color-blue-600: #5a5cf0;
+  --color-blue-700: #4a46d8;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -26,14 +51,276 @@ body {
 }
 
 body {
-  background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+  background-color: var(--background);
+  /* Soft light from three corners, as if the orb lit the room. */
+  background-image:
+    radial-gradient(60rem 40rem at 12% -10%, rgb(124 58 237 / 0.16), transparent 60%),
+    radial-gradient(50rem 36rem at 100% 0%, rgb(59 130 246 / 0.14), transparent 60%),
+    radial-gradient(70rem 30rem at 50% 115%, rgb(34 211 238 / 0.12), transparent 65%);
+  background-attachment: fixed;
 }
 
-/* Rendered assistant markdown (no typography plugin needed). */
+::selection {
+  background: rgb(124 58 237 / 0.45);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.14) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #a5b4fc;
+  outline-offset: 2px;
+}
+
+/* ---------- Surfaces ---------- */
+.glass {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* Dialog sheets (settings, memory, knowledge, presets). */
+.vero-sheet {
+  background: linear-gradient(180deg, rgb(22 26 54 / 0.96), rgb(10 13 31 / 0.97));
+  border: 1px solid var(--hairline);
+  box-shadow:
+    0 30px 80px -20px rgb(0 0 0 / 0.7),
+    0 0 0 1px rgb(124 58 237 / 0.08),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  backdrop-filter: blur(24px);
+}
+
+.vero-backdrop {
+  background: rgb(3 4 12 / 0.62);
+  backdrop-filter: blur(6px);
+  animation: vero-fade 160ms ease-out;
+}
+
+.vero-gradient {
+  background-image: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+}
+
+.vero-gradient-text {
+  background-image: linear-gradient(100deg, #c7d2fe, #a78bfa 45%, #67e8f9);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Primary action: gradient pill with a soft glow. */
+.vero-primary {
+  background-image: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+  color: #fff;
+  box-shadow: 0 6px 24px -6px rgb(99 102 241 / 0.65);
+  transition:
+    transform 120ms ease,
+    box-shadow 160ms ease,
+    filter 160ms ease;
+}
+.vero-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 8px 30px -6px rgb(124 58 237 / 0.8);
+}
+.vero-primary:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.vero-primary:disabled {
+  filter: grayscale(0.6) brightness(0.7);
+  box-shadow: none;
+}
+
+/* The composer glows while you type. */
+.vero-composer {
+  background: linear-gradient(180deg, rgb(20 24 50 / 0.85), rgb(10 13 30 / 0.9));
+  border: 1px solid rgb(255 255 255 / 0.1);
+  box-shadow:
+    0 20px 60px -25px rgb(0 0 0 / 0.8),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  backdrop-filter: blur(20px);
+  transition:
+    border-color 160ms ease,
+    box-shadow 200ms ease;
+}
+.vero-composer:focus-within {
+  border-color: rgb(139 92 246 / 0.55);
+  box-shadow:
+    0 0 0 4px rgb(124 58 237 / 0.12),
+    0 20px 60px -20px rgb(79 70 229 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+/* Interactive cards (suggestions): lift and light up on hover. */
+.vero-card {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0.015));
+  border: 1px solid var(--hairline);
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 200ms ease;
+}
+.vero-card:hover {
+  transform: translateY(-2px);
+  border-color: rgb(139 92 246 / 0.45);
+  box-shadow: 0 14px 40px -18px rgb(99 102 241 / 0.6);
+}
+
+.vero-chip {
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: rgb(255 255 255 / 0.03);
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+.vero-chip:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.vero-chip[aria-pressed="true"] {
+  border-color: rgb(167 139 250 / 0.7);
+  background: rgb(124 58 237 / 0.22);
+  color: #ede9fe;
+}
+
+/* Message bubbles. */
+.bubble-user {
+  background-image: linear-gradient(135deg, rgb(59 130 246 / 0.9), rgb(124 58 237 / 0.9));
+  box-shadow: 0 10px 30px -14px rgb(99 102 241 / 0.8);
+}
+.bubble-vero {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.025));
+  border: 1px solid var(--hairline);
+}
+
+.vero-rise {
+  animation: vero-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ---------- The small orb (avatar) ---------- */
+.orb-mini {
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.85), transparent 18%),
+    radial-gradient(circle at 70% 75%, rgb(34 211 238 / 0.55), transparent 45%),
+    radial-gradient(circle at 40% 40%, #8b5cf6, #3b2a9e 45%, #0b1440 80%);
+  box-shadow:
+    0 0 14px rgb(124 58 237 / 0.55),
+    inset -3px -4px 8px rgb(0 0 0 / 0.45);
+}
+.orb-mini[data-live="true"] {
+  animation: orb-breathe 1.6s ease-in-out infinite;
+}
+
+/* ---------- Loaders ---------- */
+.loader-dots {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.loader-dots > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #93c5fd, #a78bfa);
+  animation: dot-bounce 1.1s ease-in-out infinite;
+}
+.loader-dots > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.loader-dots > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.loader-ring {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2px solid rgb(255 255 255 / 0.15);
+  border-top-color: #a78bfa;
+  animation: spin 0.8s linear infinite;
+}
+
+/* Subtle shimmer for "working" labels. */
+.shimmer {
+  background-image: linear-gradient(90deg, #8089b2 0%, #e0e7ff 50%, #8089b2 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes dot-bounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-5px);
+    opacity: 1;
+  }
+}
+@keyframes orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 12px rgb(124 58 237 / 0.5),
+      inset -3px -4px 8px rgb(0 0 0 / 0.45);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow:
+      0 0 22px rgb(59 130 246 / 0.75),
+      inset -3px -4px 8px rgb(0 0 0 / 0.45);
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes vero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes vero-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .shimmer {
+    color: #b3bbdd;
+    background: none;
+  }
+}
+
+/* ---------- Rendered assistant markdown (no typography plugin needed) ---------- */
 .md {
-  line-height: 1.65;
+  line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .md > * + * {
@@ -44,6 +331,7 @@ body {
 .md h3 {
   font-weight: 600;
   line-height: 1.3;
+  color: #f4f6ff;
 }
 .md h1 {
   font-size: 1.35em;
@@ -62,34 +350,43 @@ body {
   list-style: decimal;
   padding-left: 1.4em;
 }
+.md li::marker {
+  color: #a78bfa;
+}
 .md li + li {
   margin-top: 0.25em;
 }
 .md a {
-  color: #2563eb;
+  color: #a5b4fc;
   text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md strong {
+  color: #f4f6ff;
 }
 .md blockquote {
-  border-left: 3px solid #a1a1aa;
+  border-left: 3px solid #7c3aed;
   padding-left: 0.9em;
-  color: #71717a;
+  color: #b3bbdd;
 }
 .md :not(pre) > code {
   font-family: var(--font-mono);
   font-size: 0.9em;
-  background: rgb(127 127 127 / 0.15);
-  border-radius: 4px;
+  background: rgb(124 58 237 / 0.18);
+  border-radius: 5px;
   padding: 0.1em 0.35em;
 }
 .md pre {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  border-radius: 8px;
+  border-radius: 12px;
   overflow-x: auto;
+  border: 1px solid var(--hairline);
 }
 .md pre code.hljs {
   padding: 0.9em 1em;
-  border-radius: 8px;
+  border-radius: 12px;
+  background: rgb(5 7 18 / 0.85);
 }
 .md table {
   border-collapse: collapse;
@@ -98,9 +395,12 @@ body {
 }
 .md th,
 .md td {
-  border: 1px solid rgb(127 127 127 / 0.35);
+  border: 1px solid rgb(255 255 255 / 0.12);
   padding: 0.35em 0.6em;
 }
+.md th {
+  background: rgb(255 255 255 / 0.04);
+}
 .md hr {
-  border-color: rgb(127 127 127 / 0.3);
+  border-color: rgb(255 255 255 / 0.12);
 }

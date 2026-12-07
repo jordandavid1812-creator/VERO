@@ -178,7 +178,7 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
       role="group"
       aria-label="Approval needed"
       data-testid="approval-card"
-      className="mb-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40"
+      className="vero-rise mb-2 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm shadow-[0_10px_30px_-15px_rgba(245,158,11,0.5)]"
     >
       <div className="mb-1 font-medium">
         Vero wants to: {toolLabel(approval.tool)}
@@ -203,7 +203,7 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
           type="button"
           disabled={busy}
           onClick={() => void decide("allow")}
-          className="rounded-lg bg-blue-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
+          className="rounded-lg vero-primary px-3 py-1.5 font-medium text-white disabled:opacity-50"
         >
           Allow once
         </button>

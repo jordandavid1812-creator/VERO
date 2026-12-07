@@ -5,7 +5,7 @@ test("temporary chat: banner, not in history or search, normal chats unaffected"
   await signIn(page, "owner");
   const stamp = Date.now().toString(36);
   await openSidebarIfMobile(page);
-  await page.getByRole("button", { name: "+ New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByLabel("Model", { exact: true }).selectOption("fake:echo");
 
   const toggle = page.getByRole("button", { name: "Temporary chat" });
@@ -31,7 +31,7 @@ test("temporary chat: banner, not in history or search, normal chats unaffected"
   await page.getByLabel("Search chats").fill("");
 
   // A new chat starts as a normal chat again.
-  await page.getByRole("button", { name: "+ New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await expect(page.getByRole("button", { name: "Temporary chat" })).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("temporary-banner")).toHaveCount(0);
 });

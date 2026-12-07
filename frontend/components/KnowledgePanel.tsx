@@ -6,7 +6,7 @@ import { api, ApiError, uploadFile, type Doc, type KnowledgeBase, type Storage }
 type Props = { onClose: () => void; onChanged?: () => void };
 
 const btn = "rounded-lg border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 disabled:opacity-50";
-const primary = "rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50";
+const primary = "rounded-lg vero-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50";
 const field =
   "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700";
 
@@ -193,8 +193,8 @@ export default function KnowledgePanel({ onClose, onChanged }: Props) {
   const kb = kbs.find((k) => k.id === selected) ?? null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-label="Knowledge">
-      <div className="max-h-[90%] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 dark:bg-zinc-900 sm:rounded-2xl">
+    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" role="dialog" aria-label="Knowledge">
+      <div className="max-h-[90%] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">
             {kb ? (

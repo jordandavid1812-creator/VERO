@@ -11,7 +11,7 @@ test("memory: suggestions need approval, edit, reject, manage in the panel", asy
   await signIn(page, "owner");
   const stamp = Date.now().toString(36);
   await openSidebarIfMobile(page);
-  await page.getByRole("button", { name: "+ New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByLabel("Model", { exact: true }).selectOption("fake:tools");
 
   // 1) Vero suggests; nothing is saved until the user decides. Edit, then save.

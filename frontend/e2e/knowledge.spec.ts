@@ -47,7 +47,7 @@ test("knowledge base upload, cited search, chat attachments", async ({ page }) =
 
   // 3) Attach a text file and an image to a new chat.
   await openSidebarIfMobile(page);
-  await page.getByRole("button", { name: "+ New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByLabel("Model", { exact: true }).selectOption("fake:echo");
   await page.getByLabel("Attach files input").setInputFiles([
     { name: "brief.md", mimeType: "text/markdown", buffer: Buffer.from(`# Brief ${stamp}\n\nBudget is 4200.`) },

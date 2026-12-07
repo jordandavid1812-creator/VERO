@@ -59,8 +59,8 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
     "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700";
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-label="Presets">
-      <div className="max-h-[90%] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 dark:bg-zinc-900 sm:rounded-2xl">
+    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" role="dialog" aria-label="Presets">
+      <div className="max-h-[90%] w-full max-w-lg overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Presets</h2>
           <button onClick={onClose} aria-label="Close presets" className="px-2 text-zinc-500">
@@ -164,7 +164,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
               </p>
             )}
             <div className="flex gap-2">
-              <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">
+              <button type="submit" className="rounded-lg vero-primary px-4 py-2 text-sm font-medium text-white">
                 Save preset
               </button>
               <button type="button" onClick={() => setDraft(null)} className="rounded-lg border px-4 py-2 text-sm">
@@ -207,7 +207,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
             </ul>
             <button
               onClick={() => setDraft({ ...empty })}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white"
+              className="rounded-lg vero-primary px-4 py-2 text-sm font-medium text-white"
             >
               New preset
             </button>
