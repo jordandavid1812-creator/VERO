@@ -71,6 +71,15 @@ BUILTIN_DENY = [
 ]  # fmt: skip
 
 
+def not_a_command(prompt: str) -> str:
+    """The CLI behind the Agent SDK reads a prompt that starts with "/" as one of its own
+    slash commands (built-in ones included). A user's message is never a CLI command, so
+    such a message gets a plain label in front."""
+    if prompt.lstrip().startswith("/"):
+        return "User message:\n" + prompt
+    return prompt
+
+
 def display_tool_name(name: str) -> str:
     return name[len(MCP_PREFIX) :] if name.startswith(MCP_PREFIX) else name
 
@@ -273,7 +282,7 @@ class ClaudeProvider:
 
     # -- streaming chat ------------------------------------------------------------
     async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
-        prompt = request.user_message
+        prompt = not_a_command(request.user_message)
         if request.history and not request.resume_session_id:
             prompt = f"{render_history_block(request.history)}\n\n{request.user_message}"
         rt = request.runtime

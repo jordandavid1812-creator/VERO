@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from vero.agent.hooks import HookBlocked
 from vero.api.deps import current_user, get_db
 from vero.api.schemas import (
     BranchIn,
@@ -244,7 +245,7 @@ async def _turn_response(
         events = await request.app.state.chat.run_turn(
             user.id, cid, content, model, attachments, parent_id=parent_id, retry_of=retry_of
         )
-    except (AttachmentError, BranchError) as exc:
+    except (AttachmentError, BranchError, HookBlocked) as exc:
         raise HTTPException(400, str(exc)) from None
     except ConversationNotFoundError:
         raise HTTPException(404, "Chat not found") from None

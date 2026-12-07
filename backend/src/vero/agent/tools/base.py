@@ -10,7 +10,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+import jsonschema
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 if TYPE_CHECKING:
     from vero.config import Settings
@@ -31,6 +32,14 @@ class ToolArgs(BaseModel):
 
 class ToolError(Exception):
     """A tool failed in a way that is safe to show to the model and the user."""
+
+
+class ToolInputError(Exception):
+    """The input does not match the tool's schema. `fields` names what to check."""
+
+    def __init__(self, fields: list[str]) -> None:
+        super().__init__(", ".join(fields) or "input")
+        self.fields = fields
 
 
 @dataclass
@@ -63,8 +72,28 @@ class ToolSpec:
     external_content: bool = False
     # Ask the user every time, whatever the mode or rules say (and never "always allow").
     always_ask: bool = False
+    # Tools that come from outside (MCP connections) describe their input as JSON Schema
+    # instead of a Pydantic model. It is checked with additionalProperties forced off.
+    json_schema: dict[str, Any] | None = None
+
+    def validate(self, args: dict[str, Any]) -> Any:
+        """Check the input; return what the handler receives. Raises ToolInputError."""
+        if self.json_schema is not None:
+            validator = jsonschema.Draft202012Validator(self.json_schema)
+            errors = sorted(validator.iter_errors(args), key=lambda e: list(e.path))
+            if errors:
+                raise ToolInputError([".".join(map(str, e.path)) or "input" for e in errors[:5]])
+            return dict(args)
+        try:
+            return self.args.model_validate(args)
+        except ValidationError as exc:
+            raise ToolInputError(
+                [".".join(map(str, e["loc"])) or "input" for e in exc.errors()[:5]]
+            ) from None
 
     def input_schema(self) -> dict[str, Any]:
+        if self.json_schema is not None:
+            return dict(self.json_schema)
         schema = self.args.model_json_schema()
         schema.pop("title", None)
         schema["additionalProperties"] = False

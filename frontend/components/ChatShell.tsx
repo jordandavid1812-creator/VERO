@@ -28,6 +28,7 @@ import {
   type PendingApproval,
   type Preset,
   type SearchHit,
+  type Skill,
   type User,
 } from "@/lib/api";
 import Markdown from "./Markdown";
@@ -35,6 +36,7 @@ import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
+import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import Orb from "./Orb";
 import {
@@ -58,6 +60,7 @@ import {
   IconMenu,
   IconPencil,
   IconPlus,
+  IconWand,
   IconSearch,
   IconShield,
   IconSliders,
@@ -181,6 +184,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  // Skills the user can call with /name (enabled ones), and the "/" popup's state.
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   // For the next new chat: temporary (no memory, not kept in history).
   const [temporary, setTemporary] = useState(false);
   const [memories, setMemories] = useState<Memory[]>([]);
@@ -218,6 +226,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }, []);
   const toReview = memories.filter((m) => m.status === "pending");
+  const loadSkills = useCallback(async () => {
+    try {
+      const list = await api.skills();
+      setSkills(list.available ? list.items.filter((s) => s.enabled) : []);
+    } catch {
+      // Optional: the panel shows errors when opened.
+    }
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -225,12 +241,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         const m = await api.models();
         setModels(m.models);
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets(), loadMemories()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets, loadMemories]);
+  }, [loadChats, loadPresets, loadMemories, loadSkills]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -655,7 +671,37 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     await loadChats();
   }
 
+  // "/" at the start of the message offers the user's skills (until a space is typed).
+  const slashMatch = /^\/([a-z0-9-]*)$/.exec(input);
+  const slashOptions =
+    slashMatch && slashDismissed !== input ? skills.filter((s) => s.name.startsWith(slashMatch[1])).slice(0, 8) : [];
+  const slashActive = Math.min(slashIndex, Math.max(slashOptions.length - 1, 0));
+
+  function pickSkill(s: Skill) {
+    setInput(`/${s.name} `);
+    setSlashIndex(0);
+    composerRef.current?.focus();
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashOptions.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const n = slashOptions.length;
+        setSlashIndex((slashActive + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+        return;
+      }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+        e.preventDefault();
+        pickSkill(slashOptions[slashActive]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashDismissed(input);
+        return;
+      }
+    }
     if (e.key === "Escape" && sending) {
       e.preventDefault();
       abortRef.current?.abort();
@@ -746,6 +792,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 {toReview.length}
               </span>
             )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setSkillsOpen(true);
+            }}
+            className={navBtn}
+          >
+            <IconWand className="h-4.5 w-4.5 text-amber-200" />
+            Skills
           </button>
         </div>
 
@@ -1278,13 +1334,51 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 e.target.value = "";
               }}
             />
+            {slashOptions.length > 0 && (
+              <ul
+                id="slash-skills"
+                role="listbox"
+                aria-label="Skills"
+                className="mb-1 max-h-60 overflow-y-auto rounded-2xl border border-white/10 bg-[#0b1024]/95 p-1 shadow-xl"
+              >
+                {slashOptions.map((s, i) => (
+                  <li
+                    key={s.name}
+                    id={`slash-skill-${s.name}`}
+                    role="option"
+                    aria-selected={i === slashActive}
+                    onMouseDown={(e) => {
+                      e.preventDefault(); // keep focus in the message box
+                      pickSkill(s);
+                    }}
+                    onMouseEnter={() => setSlashIndex(i)}
+                    className={`cursor-pointer rounded-xl px-3 py-2 text-sm ${
+                      i === slashActive ? "bg-white/10 text-white" : "text-zinc-300"
+                    }`}
+                  >
+                    <code className="font-medium">/{s.name}</code>
+                    <span className="ml-2 text-zinc-400">{s.description}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <textarea
               ref={composerRef}
               aria-label="Message"
               aria-keyshortcuts="/"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={slashOptions.length > 0}
+              aria-controls={slashOptions.length > 0 ? "slash-skills" : undefined}
+              aria-activedescendant={
+                slashOptions.length > 0 ? `slash-skill-${slashOptions[slashActive].name}` : undefined
+              }
               rows={1}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setSlashIndex(0);
+              }}
               onKeyDown={onKeyDown}
               placeholder={dragOver ? "Drop files to attach them" : "Ask Vero anything…"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
@@ -1376,6 +1470,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         />
       )}
       {knowledgeOpen && <KnowledgePanel onClose={() => setKnowledgeOpen(false)} />}
+      {skillsOpen && (
+        <SkillsPanel
+          onClose={() => {
+            setSkillsOpen(false);
+            void loadSkills();
+          }}
+          onChanged={() => void loadSkills()}
+        />
+      )}
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
       {passage && (
         <div

@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
   files_write: "Wrote a file",
   shell_run: "Ran a command",
   memory_propose: "Suggested a memory",
+  skill_use: "Read a skill",
   memory_search: "Searched memories",
   memory_forget: "Forget a memory",
   Agent: "Asked a helper",
@@ -39,6 +40,8 @@ function subject(step: Pick<ToolStep, "name" | "input">): string {
 }
 
 export function toolLabel(name: string): string {
+  // Tools from the operator's MCP connections: mcp_<connection>_<tool>.
+  if (name.startsWith("mcp_")) return `Connection tool: ${name.slice(4).replace(/_/g, " ")}`;
   return LABELS[name] ?? name.replace(/_/g, " ");
 }
 

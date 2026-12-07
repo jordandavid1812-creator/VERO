@@ -2,8 +2,9 @@
 
 Events: PreToolUse (may return allow/deny/ask or None), PostToolUse (may rewrite the
 tool output), UserPromptSubmit (may block a prompt by raising HookBlocked), Stop.
-Hooks are registered in code only. Nothing a model, a web page or a project file says
-can add one (configurable hooks, if ever added in M6, will be operator-only).
+Hooks are registered in code, or by the server operator in hooks.json (see
+hook_config.py; those can only refuse, ask or redact). Nothing a model, a web page or a
+user setting can add one.
 """
 
 from __future__ import annotations

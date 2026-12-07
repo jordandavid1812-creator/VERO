@@ -5,9 +5,10 @@ primary model, and any OpenAI-compatible endpoint (Ollama, OpenRouter, ...) can 
 added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md).
 
 > **Status: M1 (core chat), M1.5 (accounts), M2 (agent loop and tools), M3 (knowledge:
-> documents, search, citations, attachments), M4 (long-term memory you approve) and M5
-> (long-chat summaries, editing, retries, versions and branches).**
-> Extensibility and layered settings are planned (M6–M7) and **not built yet**.
+> documents, search, citations, attachments), M4 (long-term memory you approve), M5
+> (long-chat summaries, editing, retries, versions and branches) and M6 (MCP connections
+> you approve, operator hooks, skills).**
+> Layered settings are planned (M7) and **not built yet**.
 
 ## 5-minute quickstart
 
@@ -98,7 +99,9 @@ vero/
 | Chat | Edit any message or retry any reply; every version is kept and ‹ › switches between them | ✅ M5 |
 | Chat | Branch from any reply into a new, separate chat | ✅ M5 |
 | Context | Long chats are summarised automatically (or on request); all messages stay, the summary is shown | ✅ M5 |
-| Extensibility | External MCP servers, hooks, skills | ⏳ M6 |
+| Extensibility | MCP connections (local programs or remote servers) set up by the operator; each tool is off until the owner approves it, and off again if the server changes it | ✅ M6 |
+| Extensibility | Operator hooks (`hooks.json`): refuse or pause tool calls, remove text from tool output, refuse messages, record finished replies. Stricter only | ✅ M6 |
+| Extensibility | Skills: saved instruction sets; type `/name` or let Vero read one when it fits. The operator can share skills with everyone | ✅ M6 |
 | Settings | Layered settings with provenance in the UI | ⏳ M7 |
 
 ## Configuration
@@ -131,6 +134,11 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_TEMPORARY_CHAT_HOURS` | `24` | Temporary chats are erased this long after they start |
 | `VERO_COMPACT_AT_CHARS` | `240000` | Summarise older messages when what the model would see passes this many characters (about 4 per token); `0` = only on request |
 | `VERO_SUMMARY_MAX_CHARS` | `6000` | Longest summary kept |
+| `VERO_MCP_CONFIG` | `<data>/mcp.json` | MCP connections file (see below) |
+| `VERO_MCP_TIMEOUT_SECONDS` | `60` | Time limit for connecting and for each connection tool call |
+| `VERO_HOOKS_CONFIG` | `<data>/hooks.json` | Operator hooks file (see below) |
+| `VERO_ENABLE_SKILLS` | `true` | Skills (each user's own, plus the operator's) |
+| `VERO_SKILLS_DIR` | `<data>/skills` | Operator skills: `<dir>/<name>/SKILL.md` |
 | `VERO_USER_STORAGE_QUOTA_BYTES` | `1000000000` | Upload storage per user |
 | `VERO_PARSE_TIMEOUT_SECONDS` | `60` | Files are read in a separate process that is killed after this |
 | `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |
@@ -140,6 +148,65 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_MEMORY_MAX_ITEMS` / `VERO_MEMORY_MAX_PENDING` | `300` / `20` | Saved memories, and suggestions waiting for review, per user |
 | `VERO_MEMORY_PROMPT_CHARS` | `6000` | Characters of saved memories put into each chat (newest first; the rest via `memory_search`) |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
+
+### Connections (MCP), hooks and skills
+
+**Connections** are added only by whoever runs the server, in `mcp.json`. Secrets stay in
+the environment and are referenced as `${NAME}`:
+
+```json
+{
+  "servers": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "some-mcp-files-server", "/srv/shared"],
+      "env": {"API_TOKEN": "${FILES_TOKEN}"},
+      "tools": ["read_file", "list_directory"],
+      "tool_risk": {"read_file": "safe", "list_directory": "safe"}
+    },
+    "tickets": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${TICKETS_TOKEN}"},
+      "users": "all"
+    }
+  }
+}
+```
+
+Options: `command`/`args`/`env`/`cwd` (local program) or `url`/`headers` (remote server);
+`tools` (only these are offered), `risk` (default `exec`: asks every time) and `tool_risk`,
+`users` (`owners` = owner and admins, the default; `all`), `timeout_seconds`, `enabled`.
+A local program gets only the variables listed in `env` plus a few harmless system ones.
+Restart the API after editing the file. Then, in Settings → **Connections**, the owner reads
+each tool's description and input and approves it. Tools appear to the model as
+`mcp_<connection>_<tool>`, so permission rules and hooks can name them (`mcp_files_*`).
+
+**Hooks** (`hooks.json`) can only make things stricter:
+
+```json
+{
+  "pre_tool_use": [{"tools": ["web_fetch"], "match": "intranet\\.example", "action": "deny"},
+                   {"tools": ["mcp_*"], "action": "ask"}],
+  "post_tool_use": [{"tools": ["*"], "redact": "\\b\\d{3}-\\d{2}-\\d{4}\\b"}],
+  "user_prompt_submit": [{"match": "(?i)password\\s*[:=]", "message": "Please don't paste passwords."}],
+  "stop": [{"action": "audit"}]
+}
+```
+
+If the file exists but can't be used, every tool call is refused until it is fixed; the
+owner sees why in Settings → **Hooks**.
+
+**Skills**: open Skills in the sidebar, give one a name, a "when to use it" line and the
+instructions. Start a message with `/` to pick one. To share a skill with everyone, put
+`<skills dir>/<name>/SKILL.md` on the server:
+
+```markdown
+---
+name: weekly-report
+description: Turn rough notes into my weekly status report
+---
+Use three headings: Done, Next, Blocked. One line per point.
+```
 
 ### Tools and permissions
 

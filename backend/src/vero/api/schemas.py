@@ -437,3 +437,77 @@ class MemoryListOut(BaseModel):
     enabled: bool
     max_items: int
     items: list[MemoryOut]
+
+
+# -- extensibility (M6) ------------------------------------------------------------------
+SkillName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
+
+
+class SkillIn(In):
+    name: SkillName
+    description: str = Field(min_length=1, max_length=300)
+    instructions: str = Field(min_length=1, max_length=20_000)
+
+
+class SkillPatchIn(In):
+    name: SkillName | None = None
+    description: str | None = Field(default=None, min_length=1, max_length=300)
+    instructions: str | None = Field(default=None, min_length=1, max_length=20_000)
+    enabled: bool | None = None
+
+
+class SkillOut(BaseModel):
+    id: str | None
+    name: str
+    description: str
+    instructions: str
+    enabled: bool
+    # mine: the user's own (editable); server: shared by the server operator (read-only)
+    source: Literal["mine", "server"]
+    updated_at: datetime | None
+
+
+class SkillListOut(BaseModel):
+    available: bool
+    max_items: int
+    items: list[SkillOut]
+
+
+class McpApprovalIn(In):
+    server: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
+    tool: str = Field(min_length=1, max_length=128)
+    approve: bool
+
+
+class McpToolOut(BaseModel):
+    name: str
+    tool: str
+    description: str
+    input_schema: dict[str, Any]
+    risk: str
+    state: Literal["approved", "new", "changed"]
+
+
+class McpServerOut(BaseModel):
+    name: str
+    transport: Literal["program", "remote"]
+    enabled: bool
+    status: Literal["off", "connecting", "ready", "error"]
+    error: str | None
+    users: Literal["owners", "all"]
+    risk: str
+    tools: list[McpToolOut]
+    skipped: list[str]
+
+
+class McpOverviewOut(BaseModel):
+    config_path: str
+    error: str | None
+    servers: list[McpServerOut]
+
+
+class HooksOut(BaseModel):
+    path: str
+    error: str | None
+    loaded: bool
+    rules: dict[str, list[dict[str, Any]]]

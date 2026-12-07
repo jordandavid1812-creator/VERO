@@ -20,12 +20,10 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import ValidationError
-
 from vero.agent.approvals import ApprovalBroker
 from vero.agent.hooks import HookRegistry
 from vero.agent.permissions import Decision, Mode, Rule, evaluate
-from vero.agent.tools.base import ToolContext, ToolError, ToolSpec
+from vero.agent.tools.base import ToolContext, ToolError, ToolInputError, ToolSpec
 from vero.providers.base import ApprovalDone, ApprovalNeeded, ProviderEvent, ToolEnd, ToolStart
 from vero.security.redact import redact
 from vero.services.audit import audit
@@ -117,12 +115,11 @@ class ToolRuntime:
             self._audit("tool.denied", tool, args, source="unknown_tool")
             return False, f"The tool '{tool}' is not available in this chat."
         try:
-            spec.args.model_validate(args)
-        except ValidationError as exc:
-            fields = ", ".join(".".join(map(str, e["loc"])) or "input" for e in exc.errors()[:5])
+            spec.validate(args)
+        except ToolInputError as exc:
             return (
                 False,
-                f"Invalid input for {tool} (check: {fields}). Unknown fields are not allowed.",
+                f"Invalid input for {tool} (check: {exc}). Unknown fields are not allowed.",
             )
         hook_effects = await self.hooks.run_pre_tool(tool, args)
         d = evaluate(
@@ -150,7 +147,10 @@ class ToolRuntime:
         return True, ""
 
     async def _ask(self, tool: str, args: dict[str, Any], tool_use_id: str | None) -> str:
-        p = self.broker.create(self.ctx.user_id, self.ctx.conversation_id, tool, args)
+        risk, once = self.approval_kind(tool)
+        p = self.broker.create(
+            self.ctx.user_id, self.ctx.conversation_id, tool, args, once_only=once, risk=risk
+        )
         self.emit(ApprovalNeeded(p.id, tool, args, tool_use_id))
         try:
             decision: str = await asyncio.wait_for(
@@ -164,6 +164,14 @@ class ToolRuntime:
         action = "tool.approved" if decision == "allow" else "tool.rejected"
         self._audit(action, tool, args, approval=p.id, decision=decision)
         return decision
+
+    def approval_kind(self, tool: str) -> tuple[str, bool]:
+        """(risk, once_only) for the approval card. Unknown tools count as the riskiest."""
+        spec = self.tools.get(tool)
+        if spec is None:
+            return "exec", True
+        once = spec.risk == "exec" or spec.always_ask or spec.json_schema is not None
+        return spec.risk, once
 
     def _authorize_subagent(self, args: dict[str, Any]) -> tuple[bool, str]:
         kind = args.get("subagent_type")
@@ -186,7 +194,7 @@ class ToolRuntime:
             return "Refused: this tool call was not authorized.", True
         self._authorized[k] -= 1
         spec = self.tools[tool]
-        parsed = spec.args.model_validate(args)
+        parsed = spec.validate(args)
         # Lets tools know whether outside content is already in this turn.
         self.ctx.extra["tainted"] = self.tainted
         is_error = False

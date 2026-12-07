@@ -132,6 +132,49 @@ export type Memory = {
   updated_at: string;
 };
 export type MemoryList = { available: boolean; enabled: boolean; max_items: number; items: Memory[] };
+
+export type Risk = "safe" | "web" | "write" | "exec";
+
+// Skills: saved instruction sets. "server" ones are shared by the operator (read-only).
+export type Skill = {
+  id: string | null;
+  name: string;
+  description: string;
+  instructions: string;
+  enabled: boolean;
+  source: "mine" | "server";
+  updated_at: string | null;
+};
+export type SkillList = { available: boolean; max_items: number; items: Skill[] };
+export type SkillInput = { name: string; description: string; instructions: string };
+
+// MCP connections (owner only). A tool is usable only while "approved".
+export type McpTool = {
+  name: string;
+  tool: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  risk: Risk;
+  state: "approved" | "new" | "changed";
+};
+export type McpServer = {
+  name: string;
+  transport: "program" | "remote";
+  enabled: boolean;
+  status: "off" | "connecting" | "ready" | "error";
+  error: string | null;
+  users: "owners" | "all";
+  risk: Risk;
+  tools: McpTool[];
+  skipped: string[];
+};
+export type McpOverview = { config_path: string; error: string | null; servers: McpServer[] };
+export type HooksStatus = {
+  path: string;
+  error: string | null;
+  loaded: boolean;
+  rules: Record<string, Record<string, unknown>[]>;
+};
 export type PermissionMode = "read_only" | "ask" | "trusted";
 export type ToolInfo = { name: string; description: string; risk: "safe" | "web" | "write" | "exec" };
 export type PermissionRule = {
@@ -302,6 +345,16 @@ export const api = {
   rejectMemory: (id: string) => request<void>("POST", `/api/memory/${id}/reject`),
   deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
   clearMemories: () => request<void>("DELETE", "/api/memory"),
+  skills: () => request<SkillList>("GET", "/api/skills"),
+  createSkill: (body: SkillInput) => request<Skill>("POST", "/api/skills", body),
+  updateSkill: (id: string, body: Partial<SkillInput> & { enabled?: boolean }) =>
+    request<Skill>("PATCH", `/api/skills/${id}`, body),
+  deleteSkill: (id: string) => request<void>("DELETE", `/api/skills/${id}`),
+  mcp: () => request<McpOverview>("GET", "/api/mcp"),
+  approveMcpTool: (server: string, tool: string, approve: boolean) =>
+    request<McpOverview>("POST", "/api/mcp/approvals", { server, tool, approve }),
+  reconnectMcp: (server: string) => request<void>("POST", `/api/mcp/${encodeURIComponent(server)}/reconnect`),
+  hooks: () => request<HooksStatus>("GET", "/api/hooks"),
   decideApproval: (chatId: string, approvalId: string, decision: "allow" | "deny", remember = false) =>
     request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };

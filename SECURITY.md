@@ -139,7 +139,16 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   Provider errors reach the user as fixed, safe messages.
   *Tests:* `test_redact_removes_secrets`, `test_log_filter_redacts`,
   `test_claude_exception_is_safe_message`.
-- ✅ **Encrypted DB fields:** secrets stored in the database (2FA seeds now, MCP credentials in M6)
+- ✅ (M6) MCP connection secrets are never written into `mcp.json` or the database: the file
+  names environment variables (`${NAME}`), which are read when connecting. A missing variable
+  stops that connection (no request goes out with an empty token). The owner's view of
+  connections shows no env values or headers. A local MCP program gets only the variables listed
+  for it plus the MCP SDK's short list of harmless system ones (PATH and the like), so Vero's own
+  keys (`ANTHROPIC_API_KEY`, `VERO_SECRET_KEY`, …) never reach it. Remote connections don't follow
+  redirects and ignore proxy variables. *Tests:* `test_config_file_checks`,
+  `test_real_stdio_server_gets_only_listed_environment` (runs a real stdio MCP server and checks
+  which variables it can see).
+- ✅ **Encrypted DB fields:** secrets stored in the database (2FA seeds)
   are Fernet-encrypted (AES-128-CBC + HMAC-SHA256) with `VERO_SECRET_KEY`. If that variable is
   unset, a key is generated once into `data/secret.key` (mode 0600, never overwritten). That
   protects a leaked database file, but not a leaked copy of the whole data volume, so setting
@@ -159,6 +168,14 @@ shell tools. Vero disables all of that explicitly:
   and `CLAUDE_CONFIG_DIR` pointed at a private directory under the data volume, never the
   host's `~/.claude`. *Test:* `test_claude_options_are_isolated`. The real bundled CLI was
   run with these options during development.
+- ✅ (M6) A message is never run as a CLI command. The CLI reads a prompt starting with "/" as
+  one of its own slash commands (built-ins included), so such a message is sent with a plain
+  "User message:" label in front. Found during the live M6 check, where `/pirate …` reached the
+  CLI as a command. *Test:* `test_claude_prompt_is_never_a_cli_command`.
+- ✅ (M6) A resumed SDK session keeps the system prompt it started with. Vero stores a fingerprint
+  of it and starts a fresh session (history replayed) when memories, skills, the summary or the
+  tool set changed. A memory the user deleted then leaves the model's instructions (it can still
+  appear in earlier messages of that chat), and new memories and skills are seen. *Test:* `test_sdk_session_is_not_resumed_when_the_system_prompt_changed`.
 - ✅ Every run is capped by `max_turns` and `max_budget_usd`, and hitting a cap is shown to the user.
   *Test:* `test_claude_budget_cap_reported`.
 - ✅ Tools and approvals (M2): every tool call goes through `can_use_tool` → `ToolRuntime.authorize`:
@@ -191,6 +208,41 @@ shell tools. Vero disables all of that explicitly:
   *Tests:* `test_path_confinement`, `test_symlink_escape_is_blocked` (skipped on Windows when
   symlinks are not permitted), `test_file_tools_roundtrip`, `test_shell_sandbox_flags`,
   `test_shell_denylist`.
+- ✅ (M6) **MCP connections.** Only the operator can add one, in `mcp.json` on the server: there
+  is no API for it, and nothing a model, web page or user setting can change the file. A broken
+  file starts no connection at all. Then:
+  - tools are not handed to the Agent SDK as MCP servers. Vero connects itself and offers each
+    tool through its own in-process server, so every call takes the same path as built-in
+    tools: input validation, hooks, mode and rules, approvals, output cap, secret redaction;
+  - **approval and pinning.** Each tool is fingerprinted (SHA-256 of name, description and input
+    schema). It is offered only after the owner approves that exact fingerprint. If the server
+    changes the tool later (a "rug pull"), it is switched off until the owner approves it again.
+    `call()` checks the approval again, so a tool list cached elsewhere can't bypass it.
+    New, changed, approved and withdrawn tools are audited;
+  - input is checked against the tool's JSON Schema (Draft 2020-12) with unknown top-level fields
+    forced off; schemas must describe an object, be valid and stay under 20 KB. Remote `$ref`s are
+    never fetched. Inputs are capped at 100 KB;
+  - descriptions are capped at 1000 characters, invisible and control characters are removed,
+    and each is labelled with the connection it comes from;
+  - results are treated as outside content: wrapped as untrusted, and they "taint" the turn, so
+    later web calls ask first. Images and binary data are not passed on;
+  - risk defaults to `exec` (asks in every mode). Connection tools can never be "always allowed",
+    whatever their risk, because they can change;
+  - by default only the owner and admins can use a connection (`users: "all"` opens it to
+    everyone). Only the owner can approve tools or reconnect.
+  - *Tests:* `test_tool_names_and_schemas`, `test_render_result`,
+    `test_broken_config_starts_no_connection`,
+    `test_mcp_tools_need_owner_approval_and_are_pinned`,
+    `test_mcp_review_is_owner_only_and_tools_follow_users_setting`,
+    `test_mcp_exec_tools_are_approved_once_only`, E2E `connections: approve a tool…`.
+- ✅ (M6) **Operator hooks** (`hooks.json`) can deny or ask before a tool call, redact text from
+  tool output, refuse a message, or audit finished replies. They can never allow (the schema
+  has no such action), and there are no command hooks. If the file exists but can't be used,
+  every tool call is refused until it is fixed, and the owner sees the reason. Inputs longer than
+  100 KB are not searched; a deny or refuse rule then applies. *Tests:* `test_hooks_file_rules`,
+  `test_hook_ask_and_broken_file_fails_closed`.
+- ⚠️ **Security wins:** no hook runs a program. A command hook would let whoever edits one file
+  run code on the server on every message. Operators who need that can write a code hook.
 - ⚠️ **Security wins:** the shell tool is not available under `docker compose`. Enabling it there
   would mean mounting `/var/run/docker.sock` into the api container, which is root on the host.
   It works only when the api runs directly on a host with Docker. Not tested against a live
@@ -267,6 +319,14 @@ shell tools. Vero disables all of that explicitly:
   - *Tests:* `test_transcript_limits_and_summary_framing`,
     `test_long_chat_is_compacted_automatically`, `test_failed_summary_still_answers`,
     `test_summary_applies_only_to_its_branch`.
+- ✅ (M6) **Skills.** Only the user (in the app, with session and CSRF) or the operator (files
+  on the server) can write a skill; there is no tool that creates or edits one. A chat sees only
+  names and descriptions until the model calls `skill_use` or the user starts a message with
+  `/name`. Skills refuse invisible and control characters, are length-capped (300-character
+  description, 20,000-character instructions, 50 per user, 64 KB per file), and slash-invoked
+  instructions can't close their own section. One user's skills are never visible to another.
+  Operator skills that fail these checks are skipped. *Tests:* `test_skill_checks_and_files`,
+  `test_skills_api_and_use_in_chat`, E2E `skills: create one…`.
 
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
@@ -337,8 +397,9 @@ shell tools. Vero disables all of that explicitly:
 - ✅ Dependencies are pinned by lockfiles (`uv.lock`, `package-lock.json`). Docker and CI install
   with `uv sync --locked` and `npm ci --ignore-scripts` (no dependency install scripts).
   `pip-audit` and `npm audit` run in CI, and both were clean at M1.
-- ✅ No `exec()` of user code and no in-app plugin editor, now or later (M6 plugins are code
-  files you add to the repo yourself).
+- ✅ No `exec()` of user code and no in-app plugin editor. MCP connections run programs, but
+  only those the operator lists in `mcp.json`; review an MCP server like any other dependency
+  before adding it. `mcp` and `jsonschema` are direct, locked dependencies.
 - ✅ The UI loads no third-party scripts or fonts (no Google Fonts; system font stack).
 
 ### T10. Auditability
@@ -353,9 +414,25 @@ shell tools. Vero disables all of that explicitly:
   `memory.approved` (edited or not), `memory.rejected`, `memory.edited`, `memory.deleted`,
   `memory.forgotten`, `memory.cleared`, `settings.memory`. Entries record ids and lengths, never
   the text, so a deleted memory is really gone.
+- ✅ (M6) `mcp.tool_new`, `mcp.tool_changed`, `mcp.tool_approved`, `mcp.tool_revoked`,
+  `skill.created`, `skill.updated`, `skill.deleted`, and `chat.reply_finished` when a stop hook
+  asks for it.
 - ⏳ Layered settings changes (M7).
 
-## Known gaps (as of M5)
+## Known gaps (as of M6)
+- MCP: only tools are used (no resources, prompts or sampling). The server may ask for those;
+  Vero doesn't offer them. Remote connections support static headers only, with no OAuth sign-in.
+  Editing `mcp.json` or `hooks.json` needs an API restart.
+- A connection tool's behaviour isn't pinned, only its description and schema: an approved tool
+  can still return different results. Its output is always treated as untrusted.
+- A local MCP program runs with the API's own operating-system user and file access, with no
+  sandbox. Run only servers you trust, or point `command` at a container (`docker run …`).
+- The real stdio test runs on the dev machine (Windows). The Streamable HTTP transport is wired
+  in but was not tested against a live remote MCP server during development.
+- Hook regular expressions are written by the operator. A badly written one can be slow on large
+  inputs (inputs over 100 KB are not searched).
+- Users can't switch off a skill shared by the operator (they can override it with one of their
+  own under the same name).
 - Summaries are written by a model and can leave things out. All messages stay stored and
   visible, the summary is shown, and the user can edit or branch from any earlier message.
 - Chat size for automatic summarising is counted in characters (about 4 per token), not exact

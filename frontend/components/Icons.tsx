@@ -26,6 +26,13 @@ export const IconPlus = (p: P) => (
     <path d="M12 5v14M5 12h14" />
   </Svg>
 );
+export const IconWand = (p: P) => (
+  <Svg {...p}>
+    <path d="m4 20 11-11" />
+    <path d="m13 7 2-2 4 4-2 2" />
+    <path d="M18 3v2M21 6h-2M7 4v2M8 5H6M19 15v2M20 16h-2" />
+  </Svg>
+);
 export const IconBook = (p: P) => (
   <Svg {...p}>
     <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" />

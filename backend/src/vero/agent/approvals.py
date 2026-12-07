@@ -21,6 +21,9 @@ class Pending:
     args: dict[str, Any]
     future: asyncio.Future[Decision] = field(repr=False)
     loop: asyncio.AbstractEventLoop = field(repr=False)
+    # Risky kinds (commands, file writes, outside connections) are never "always allowed".
+    once_only: bool = True
+    risk: str = "exec"
 
 
 class ApprovalBroker:
@@ -28,7 +31,14 @@ class ApprovalBroker:
         self._pending: dict[str, Pending] = {}
 
     def create(
-        self, user_id: str, conversation_id: str, tool: str, args: dict[str, Any]
+        self,
+        user_id: str,
+        conversation_id: str,
+        tool: str,
+        args: dict[str, Any],
+        *,
+        once_only: bool = True,
+        risk: str = "exec",
     ) -> Pending:
         loop = asyncio.get_running_loop()
         p = Pending(
@@ -39,6 +49,8 @@ class ApprovalBroker:
             args=args,
             future=loop.create_future(),
             loop=loop,
+            once_only=once_only,
+            risk=risk,
         )
         self._pending[p.id] = p
         return p

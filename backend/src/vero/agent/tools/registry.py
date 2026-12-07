@@ -11,12 +11,13 @@ from vero.agent.tools.knowledge import KNOWLEDGE_SEARCH
 from vero.agent.tools.memory import MEMORY_TOOLS
 from vero.agent.tools.notes import NOTE_TOOLS, TODO_TOOLS
 from vero.agent.tools.shell import SHELL_RUN, docker_available
+from vero.agent.tools.skills import SKILL_USE
 from vero.agent.tools.web import WEB_FETCH, WEB_SEARCH, search_backend
 from vero.config import Settings
 
 ALL_TOOLS: list[ToolSpec] = [
     CALCULATOR, *NOTE_TOOLS, *TODO_TOOLS, KNOWLEDGE_SEARCH, *MEMORY_TOOLS, WEB_SEARCH, WEB_FETCH,
-    *FILE_TOOLS, SHELL_RUN,
+    *FILE_TOOLS, SHELL_RUN, SKILL_USE,
 ]  # fmt: skip
 MEMORY_TOOL_NAMES = frozenset(t.name for t in MEMORY_TOOLS)
 
@@ -35,10 +36,14 @@ def operator_tools(settings: Settings) -> dict[str, ToolSpec]:
     return {t.name: t for t in tools}
 
 
-def tools_for_chat(settings: Settings, preset_tools: Iterable[str] | None) -> dict[str, ToolSpec]:
+def tools_for_chat(
+    settings: Settings,
+    preset_tools: Iterable[str] | None,
+    extra: dict[str, ToolSpec] | None = None,
+) -> dict[str, ToolSpec]:
     """A preset with a tool list narrows the set; it can never add a tool the operator
-    has not enabled."""
-    offered = operator_tools(settings)
+    has not enabled. `extra`: tools from approved MCP connections this user may use."""
+    offered = {**operator_tools(settings), **(extra or {})}
     wanted = [t for t in (preset_tools or []) if t]
     if not wanted:
         return offered

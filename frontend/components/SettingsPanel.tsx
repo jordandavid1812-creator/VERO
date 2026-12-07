@@ -15,6 +15,7 @@ import {
   type User,
 } from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
+import { Connections, Hooks } from "./ConnectionsSettings";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -570,6 +571,16 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
               <Section title="Users and invites">
                 <Admin me={account} />
               </Section>
+            )}
+            {account.role === "owner" && (
+              <>
+                <Section title="Connections">
+                  <Connections />
+                </Section>
+                <Section title="Hooks">
+                  <Hooks />
+                </Section>
+              </>
             )}
           </>
         )}

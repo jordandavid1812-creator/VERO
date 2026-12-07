@@ -21,6 +21,7 @@ from vero.models import (
     Memory,
     Message,
     Preset,
+    Skill,
     User,
 )
 from vero.security import totp
@@ -30,7 +31,7 @@ from vero.services.transcripts import purge_user
 log = logging.getLogger("vero.accounts")
 
 EXPORT_FORMAT = "vero-export"
-EXPORT_VERSION = 4
+EXPORT_VERSION = 5
 
 
 def totp_enabled(user: User) -> bool:
@@ -118,6 +119,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
     memories = db.scalars(
         select(Memory).where(Memory.user_id == user.id).order_by(Memory.created_at)
     )
+    skills = db.scalars(select(Skill).where(Skill.user_id == user.id).order_by(Skill.name))
     audit = db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id))
     return {
         "format": EXPORT_FORMAT,
@@ -204,6 +206,17 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "updated_at": _iso(m.updated_at),
             }
             for m in memories
+        ],
+        "skills": [
+            {
+                "name": s.name,
+                "description": s.description,
+                "instructions": s.instructions,
+                "enabled": s.enabled,
+                "created_at": _iso(s.created_at),
+                "updated_at": _iso(s.updated_at),
+            }
+            for s in skills
         ],
         "audit_log": [
             {"action": a.action, "detail": a.detail, "created_at": _iso(a.created_at)}

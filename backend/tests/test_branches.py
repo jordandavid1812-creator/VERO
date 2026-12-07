@@ -403,7 +403,7 @@ def test_export_includes_the_tree(owner: TestClient) -> None:
     send(owner, cid, "a")
     send(owner, cid, "b", parent_id=None)
     exp = owner.post("/api/account/export").json()
-    assert exp["version"] == 4
+    assert exp["version"] == 5
     conv = next(c for c in exp["conversations"] if c["id"] == cid)
     assert len(conv["messages"]) == 4 and conv["leaf_id"] == conv["messages"][-1]["id"]
     assert {m["parent_id"] for m in conv["messages"] if m["role"] == "user"} == {None}

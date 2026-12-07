@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -6,6 +7,24 @@ import path from "node:path";
 // production Next.js server. Each run uses a fresh temporary data dir.
 const dataDir = path.join(os.tmpdir(), `vero-e2e-${process.pid}`);
 export const SETUP_CODE = "e2e-setup-code";
+
+// One MCP connection: the backend's small test server, run with the backend's Python.
+const backend = path.resolve(__dirname, "../backend");
+const python = path.join(backend, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+const mcpConfig = path.join(dataDir, "mcp.json");
+fs.mkdirSync(dataDir, { recursive: true });
+fs.writeFileSync(
+  mcpConfig,
+  JSON.stringify({
+    servers: {
+      demo: {
+        command: python,
+        args: ["-I", path.join(backend, "tests", "mcp_demo_server.py")],
+        tool_risk: { add: "safe" },
+      },
+    },
+  }),
+);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -36,6 +55,7 @@ export default defineConfig({
         VERO_LOGIN_MAX_ATTEMPTS: "50",
         // Set on the API only: the web app streams uploads, so no rebuild is needed.
         VERO_UPLOAD_MAX_BYTES: "40000000",
+        VERO_MCP_CONFIG: mcpConfig,
       },
     },
     {

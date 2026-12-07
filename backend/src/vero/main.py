@@ -12,11 +12,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
+from vero.agent.hook_config import build_hooks
 from vero.api import (
     account,
     admin,
     auth,
     chats,
+    extensions,
     knowledge,
     memory,
     models_api,
@@ -28,6 +30,7 @@ from vero.db import Database
 from vero.knowledge.embeddings import embedder_for
 from vero.knowledge.service import KnowledgeService
 from vero.knowledge.uploads import UploadSessions
+from vero.mcp.manager import McpManager
 from vero.migrate import upgrade_to_head
 from vero.models import User
 from vero.providers.registry import ProviderRegistry, build_registry
@@ -77,7 +80,9 @@ def create_app(
         # Files whose processing was interrupted by a restart are picked up again.
         app.state.knowledge.resume_pending()
         sweeper = asyncio.create_task(_sweep_temporary_chats(app))
+        await app.state.mcp.start()
         yield
+        await app.state.mcp.stop()
         sweeper.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await sweeper
@@ -98,7 +103,11 @@ def create_app(
     app.state.registry = registry
     app.state.knowledge = KnowledgeService(db, settings, embedder_for(settings))
     app.state.uploads = UploadSessions(settings.uploads_dir)
-    app.state.chat = ChatService(db, registry, settings, knowledge=app.state.knowledge)
+    hooks, app.state.hooks_status = build_hooks(settings.hooks_config_path, db)
+    app.state.mcp = McpManager(settings, db)
+    app.state.chat = ChatService(
+        db, registry, settings, hooks=hooks, knowledge=app.state.knowledge, mcp=app.state.mcp
+    )
     app.state.secret_box = load_secret_box(settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
@@ -119,6 +128,7 @@ def create_app(
     app.include_router(tools_api.router)
     app.include_router(knowledge.router)
     app.include_router(memory.router)
+    app.include_router(extensions.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

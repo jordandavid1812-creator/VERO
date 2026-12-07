@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -17,7 +19,8 @@ from vero.agent.permissions import MODES, Mode, Rule
 from vero.agent.runtime import ToolRuntime, wrap_untrusted
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
-from vero.agent.tools.registry import ALL_TOOLS, MEMORY_TOOL_NAMES, tools_for_chat
+from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
+from vero.agent.tools.skills import SKILL_USE
 from vero.config import Settings
 from vero.db import Database
 from vero.models import (
@@ -56,14 +59,11 @@ from vero.services.compaction import (
     transcript,
 )
 from vero.services.memory import get_memory, list_memories, memory_block
+from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
 
 # parent_id value for "continue the branch being shown" (message ids are positive).
 CURRENT_BRANCH = -1
 SUMMARY_TIMEOUT_SECONDS = 180
-
-TOOL_RISK = {t.name: t.risk for t in ALL_TOOLS}
-# Tools that can only ever be allowed one call at a time (no "Always allow").
-ONCE_ONLY = frozenset(t.name for t in ALL_TOOLS if t.risk == "exec" or t.always_ask)
 
 log = logging.getLogger("vero.chat")
 
@@ -174,6 +174,14 @@ def redact_obj(value: Any) -> Any:
     return value
 
 
+def prompt_fingerprint(system_prompt: str | None, system_extra: str, runtime: Any) -> str:
+    """What a resumed SDK session would keep from its first turn: the system prompt
+    (with Vero's additions) and whether tools are on."""
+    tools = sorted(runtime.tools) if runtime is not None else []
+    blob = json.dumps([system_prompt or "", system_extra, tools], ensure_ascii=False)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
 class ChatService:
     def __init__(
         self,
@@ -182,8 +190,11 @@ class ChatService:
         settings: Settings,
         hooks: HookRegistry | None = None,
         knowledge: Any = None,
+        mcp: Any = None,
     ) -> None:
         self.db = db
+        # McpManager (or None): tools from the operator's MCP connections.
+        self.mcp = mcp
         # KnowledgeService (typed loosely: it imports from this package).
         self.knowledge = knowledge
         self.registry = registry
@@ -221,6 +232,10 @@ class ChatService:
         """
         if conversation_id in self._busy:
             raise ConversationBusyError(conversation_id)
+        if retry_of is None:
+            # Operator rules for messages (hooks.json). A retry sends a message that
+            # was already accepted.
+            await self.hooks.run_prompt(content)  # HookBlocked
         prep = self._prepare(
             user_id,
             conversation_id,
@@ -300,10 +315,17 @@ class ChatService:
                 and bool(user and user.memory_enabled)
                 and not conv.temporary
             )
+            skills = usable_skills(db, user_id, self.settings)
             runtime = None
             if getattr(provider, "supports_tools", False):
                 runtime = self._runtime(
-                    db, user_id, conv.id, preset_tools, preset_kbs, memory_on=memory_on
+                    db,
+                    user_id,
+                    conv.id,
+                    preset_tools,
+                    preset_kbs,
+                    memory_on=memory_on,
+                    skills_on=bool(skills),
                 )
             system_extra = ""
             if memory_on:
@@ -314,10 +336,23 @@ class ChatService:
                     tools="memory_propose" in tools,
                     searchable="memory_search" in tools,
                 )
+            if runtime is not None and SKILL_USE.name in runtime.tools:
+                system_extra += skills_block(skills)
+            model_content = content
+            invoked = slash_skill(content)
+            if invoked is not None:
+                skill = next((k for k in skills if k.name == invoked), None)
+                if skill is not None:
+                    # The instructions travel with this message, not the system prompt: a
+                    # resumed SDK session keeps the system prompt it started with. "/name"
+                    # itself is not sent (the CLI would read it as a command); the stored
+                    # message keeps what the user typed.
+                    rest = content.strip()[len(invoked) + 1 :].strip()
+                    model_content = invoked_block(skill, rest)
             images, model_text = self._attachment_inputs(
                 db,
                 docs,
-                content,
+                model_content,
                 can_search=runtime is not None and "knowledge_search" in runtime.tools,
             )
             if runtime is not None and docs:
@@ -348,6 +383,10 @@ class ChatService:
             base_extra = system_extra
             if summary:
                 system_extra += summary_block(summary)
+            if resume is not None and conv.sdk_prompt_hash != prompt_fingerprint(
+                system_prompt, system_extra, runtime
+            ):
+                resume = None  # memories, skills or tools changed since the session began
 
             next_seq = (max(m.seq for m in msgs) if msgs else 0) + 1
             if again is None:
@@ -465,18 +504,23 @@ class ChatService:
         knowledge_base_ids: list[str] | None = None,
         *,
         memory_on: bool = True,
+        skills_on: bool = False,
     ) -> ToolRuntime | None:
         s = self.settings
-        tools = tools_for_chat(s, preset_tools)
+        user = db.get(User, user_id)
+        connected = self.mcp.specs_for(user.role if user else None) if self.mcp else {}
+        tools = tools_for_chat(s, preset_tools, connected)
         if not memory_on:
             tools = {n: t for n, t in tools.items() if n not in MEMORY_TOOL_NAMES}
+        if skills_on:
+            # Like memory, skills are the user's own: kept whatever the preset lists.
+            tools[SKILL_USE.name] = SKILL_USE
         agent_defs: dict[str, tuple[str, str, list[str]]] = {}
         if s.enable_subagents:
             for spec, sub_tools in subagents_for(set(tools)):
                 agent_defs[spec.name] = (spec.description, spec.prompt, sub_tools)
         if not tools and not agent_defs:
             return None
-        user = db.get(User, user_id)
         mode: Mode = "ask"
         if user is not None and user.permission_mode in MODES:
             mode = user.permission_mode
@@ -555,13 +599,18 @@ class ChatService:
                             "data": {"id": ev.id, "status": step["status"], "output": ev.output},
                         }
                     elif isinstance(ev, ApprovalNeeded):
+                        kind = (
+                            request.runtime.approval_kind(ev.tool)
+                            if request.runtime is not None
+                            else ("exec", True)
+                        )
                         yield {
                             "event": "approval",
                             "data": {
                                 "approval_id": ev.approval_id,
                                 "tool": ev.tool,
-                                "risk": TOOL_RISK.get(ev.tool, "exec"),
-                                "once_only": ev.tool not in TOOL_RISK or ev.tool in ONCE_ONLY,
+                                "risk": kind[0],
+                                "once_only": kind[1],
                                 "summary": self._approval_summary(user_id, ev.tool, ev.input),
                                 "input": redact_obj(ev.input),
                                 "tool_use_id": ev.tool_use_id,
@@ -626,6 +675,18 @@ class ChatService:
             # Any approval still waiting belongs to a turn that is over: deny it.
             self.broker.cancel_conversation(cid)
             self._busy.discard(cid)
+            if self.hooks.stop:
+                self._spawn(
+                    self.hooks.run_stop(
+                        {
+                            "user_id": user_id,
+                            "conversation_id": cid,
+                            "model": prep["model_id"],
+                            "status": prep.get("final_status", "stopped"),
+                            "tools": len(steps),
+                        }
+                    )
+                )
 
     def _approval_summary(self, user_id: str, tool: str, args: dict[str, Any]) -> str | None:
         """A readable line for the approval card where the input alone is just an id."""
@@ -644,6 +705,7 @@ class ChatService:
         cost: float | None,
         session_id: str | None,
     ) -> tuple[int, float]:
+        prep["final_status"] = status
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, prep["conversation_id"])
             msg = Message(
@@ -665,6 +727,12 @@ class ChatService:
             if cost:
                 conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
             if status == "complete" and prep["provider"].name == "claude" and session_id:
+                req: ChatRequest = prep["request"]
+                # A session is only resumed when this matched already, so it is always
+                # the prompt the session holds.
+                conv.sdk_prompt_hash = prompt_fingerprint(
+                    req.system_prompt, req.system_extra, req.runtime
+                )
                 conv.sdk_session_id = session_id
                 conv.sdk_leaf_id = msg.id
             conv.updated_at = utcnow()
@@ -830,6 +898,11 @@ class ChatService:
             return new.id
 
     # -- titles ------------------------------------------------------------------
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
     def _spawn_title(
         self, user_id: str, cid: str, model_id: str, first_user: str, reply: str
     ) -> None:

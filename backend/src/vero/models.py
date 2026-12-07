@@ -16,6 +16,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -95,6 +96,10 @@ class Conversation(Base):
     sdk_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     sdk_last_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)  # unused since 0007
     sdk_leaf_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Fingerprint of the system prompt the session started with. A resumed session keeps
+    # its original system prompt, so when Vero's changes (memories, skills, summary,
+    # tools), a fresh session is started with the history replayed instead.
+    sdk_prompt_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Messages form a tree (edits and retries make branches); leaf_id is the last
     # message of the branch being shown and continued.
     leaf_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -312,6 +317,52 @@ class Memory(Base):
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class McpTool(Base):
+    """A tool offered by an MCP connection, as last seen, and the owner's approval.
+
+    The fingerprint covers the tool's name, description and input schema. A tool is
+    usable only while the approved fingerprint equals the one the server offers now:
+    if the server changes a tool, it is switched off until the owner approves it again.
+    """
+
+    __tablename__ = "mcp_tools"
+    __table_args__ = (UniqueConstraint("server", "name", name="uq_mcp_tools_server_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    server: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text, default="")
+    input_schema: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    seen_fingerprint: Mapped[str] = mapped_column(String(64))
+    approved_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class Skill(Base):
+    """A saved instruction set a user can call on ("/name", or the model via skill_use)."""
+
+    __tablename__ = "skills"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_skills_user_name"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    description: Mapped[str] = mapped_column(String(300))
+    instructions: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow

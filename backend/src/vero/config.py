@@ -144,6 +144,17 @@ class Settings(BaseSettings):
     )
     embedding_batch_size: int = Field(default=32, ge=1, le=512)
 
+    # -- extensibility (M6) ---------------------------------------------------------------
+    # MCP connections and hooks are defined by the server operator in JSON files; the web
+    # UI can review and approve, never add. Defaults: <data dir>/mcp.json, hooks.json.
+    mcp_config: Path | None = None
+    hooks_config: Path | None = None
+    mcp_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    # Skills: saved instruction sets. Users make their own in the app; the operator can
+    # share more as <skills dir>/<name>/SKILL.md (default <data dir>/skills).
+    enable_skills: bool = True
+    skills_dir: Path | None = None
+
     log_level: str = "INFO"
 
     @field_validator("fetch_deny_domains", mode="before")
@@ -199,6 +210,18 @@ class Settings(BaseSettings):
     @property
     def claude_cwd(self) -> Path:
         return (self.data_dir / "claude-cwd").resolve()
+
+    @property
+    def mcp_config_path(self) -> Path:
+        return (self.mcp_config or self.data_dir / "mcp.json").resolve()
+
+    @property
+    def hooks_config_path(self) -> Path:
+        return (self.hooks_config or self.data_dir / "hooks.json").resolve()
+
+    @property
+    def skills_path(self) -> Path:
+        return (self.skills_dir or self.data_dir / "skills").resolve()
 
     @property
     def workspace_root(self) -> Path:
