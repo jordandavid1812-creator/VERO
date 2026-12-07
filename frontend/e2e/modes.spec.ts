@@ -42,3 +42,30 @@ test("thinking modes: picked per chat, reasoning summary folded under the reply"
   await page.getByRole("button", { name: new RegExp(`^plan ${stamp}`, "i") }).first().click();
   await expect(page.getByLabel("Thinking mode", { exact: true })).toHaveValue("quick");
 });
+
+test("self-check: a Deep reply is reviewed, corrected and badged", async ({ page }) => {
+  await signIn(page, "owner");
+  const stamp = Date.now().toString(36);
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByLabel("Model", { exact: true }).selectOption("fake:echo");
+  await page.getByLabel("Thinking mode", { exact: true }).selectOption("deep");
+  await page.getByLabel("Message", { exact: true }).fill(`WRONG facts about ${stamp}, explained carefully`);
+  await page.getByRole("button", { name: "Send" }).click();
+  const reply = page.locator('article[data-role="assistant"]').last();
+  await expect(reply).toHaveAttribute("data-status", "complete");
+  await expect(reply).toContainText(`Echo: right facts about ${stamp}`);
+  await expect(reply.locator(".bubble-vero")).not.toContainText("WRONG");
+
+  await reply.getByText("Checked ✓ · corrected").click();
+  await expect(reply).toContainText("Factual error: WRONG is incorrect");
+  await reply.getByRole("button", { name: "Show the first answer" }).click();
+  await expect(reply).toContainText(`Echo: WRONG facts about ${stamp}`);
+
+  // Kept with the message: still there after a reload.
+  await page.reload();
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: new RegExp(`facts about ${stamp}`, "i") }).first().click();
+  await expect(page.locator('article[data-role="assistant"]').last().getByText("Checked ✓ · corrected")).toBeVisible();
+});

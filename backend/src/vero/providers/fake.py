@@ -121,6 +121,21 @@ class FakeProvider:
             # Sampling: echo the last request line, so tests can see the round trip.
             last = prompt.rsplit("[user]\n", 1)[-1].split("\n\n(Answer", 1)[0]
             return Completion(text=f"Model says: {last[:200]}", cost_usd=0.001)
+        if system_prompt.startswith("You review an answer"):
+            # Self-check review: "WRONG" in the answer is a factual error; "GARBLE" breaks
+            # the reply format; anything else passes.
+            answer = prompt.split("<answer>", 1)[-1]
+            if "GARBLE" in answer:
+                return Completion(text="I think it is fine.", cost_usd=0.0003)
+            if "WRONG" in answer:
+                issue = {"kind": "factual", "note": "WRONG is incorrect; it should be right."}
+                return Completion(
+                    text=json.dumps({"verdict": "revise", "issues": [issue]}), cost_usd=0.0003
+                )
+            return Completion(text='{"verdict": "ok", "issues": []}', cost_usd=0.0003)
+        if system_prompt.startswith("You revise an answer"):
+            answer = prompt.split("<answer>\n", 1)[-1].split("\n</answer>", 1)[0]
+            return Completion(text=answer.replace("WRONG", "right"), cost_usd=0.0004)
         if "<transcript>" in prompt:
             # Summary: the user's lines, so tests can see what was folded in.
             said = [

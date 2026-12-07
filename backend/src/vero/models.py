@@ -156,6 +156,8 @@ class Message(Base):
     # The thinking mode of a reply, and its reasoning summary if the person asked for one.
     mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Self-check of a reply: {status: ok|revised|failed, issues: [{kind, note}], original?}.
+    check: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

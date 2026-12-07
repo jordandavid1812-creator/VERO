@@ -28,6 +28,7 @@ import {
   type PendingApproval,
   type Preset,
   type SearchHit,
+  type SelfCheck,
   type Skill,
   type ThinkingMode,
   type User,
@@ -166,6 +167,73 @@ function ReasoningSummary({ text }: { text: string }) {
         Reasoning summary
       </summary>
       <p className="mt-2 whitespace-pre-wrap leading-relaxed">{text}</p>
+    </details>
+  );
+}
+
+const CHECK_KINDS: Record<string, string> = {
+  factual: "Factual error",
+  unsupported: "Unsupported claim",
+  logic: "Logic gap",
+  alternative: "Missed alternative",
+  overconfidence: "Overconfident",
+};
+
+// The self-check's result: a badge that opens what the review found and changed.
+function CheckBadge({ check }: { check: SelfCheck }) {
+  const [showOriginal, setShowOriginal] = useState(false);
+  const label =
+    check.status === "revised" ? "Checked ✓ · corrected" : check.status === "ok" ? "Checked ✓" : "Couldn't check";
+  const tone =
+    check.status === "failed"
+      ? "border-white/10 text-zinc-400"
+      : check.status === "revised"
+        ? "border-violet-400/30 text-violet-200"
+        : "border-emerald-400/30 text-emerald-300";
+  return (
+    <details className="group mt-2 text-xs">
+      <summary
+        className={`inline-flex cursor-pointer select-none items-center gap-1 rounded-full border bg-white/[0.03] px-2.5 py-1 ${tone}`}
+      >
+        {label}
+      </summary>
+      <div className="glass mt-2 space-y-2 rounded-2xl p-3 text-sm text-zinc-300">
+        {check.status === "failed" ? (
+          <p>The review couldn&apos;t be completed, so this answer wasn&apos;t checked.</p>
+        ) : check.issues.length === 0 ? (
+          <p>A second look found nothing to correct.</p>
+        ) : (
+          <>
+            <p className="text-zinc-400">
+              {check.status === "revised" ? "A second look found and fixed:" : "A second look noted:"}
+            </p>
+            <ul className="list-disc space-y-1 pl-5">
+              {check.issues.map((i, n) => (
+                <li key={n}>
+                  <span className="font-medium text-zinc-200">{CHECK_KINDS[i.kind] ?? "Note"}:</span> {i.note}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {check.original && (
+          <div>
+            <button
+              type="button"
+              aria-expanded={showOriginal}
+              onClick={() => setShowOriginal((s) => !s)}
+              className="vero-chip rounded-full px-2.5 py-1 text-xs text-zinc-300"
+            >
+              {showOriginal ? "Hide the first answer" : "Show the first answer"}
+            </button>
+            {showOriginal && (
+              <div className="mt-2 rounded-xl border border-white/10 bg-white/[0.02] p-3 text-zinc-400">
+                <Markdown text={check.original} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </details>
   );
 }
@@ -654,6 +722,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         (ev) => {
           if (ev.event === "delta") patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
           else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null }));
+          else if (ev.event === "checking") {
+            patchDraft((d) => ({ ...d, checking: true }));
+            setAnnounce("Vero is checking its answer.");
+          } else if (ev.event === "checked")
+            patchDraft((d) => ({ ...d, checking: false, check: ev.data.check, content: ev.data.text }));
           else if (ev.event === "reasoning")
             patchDraft((d) => ({ ...d, reasoning: d.reasoning ? `${d.reasoning}\n\n${ev.data.text}` : ev.data.text }));
           else if (ev.event === "done") {
@@ -1250,6 +1323,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       {m.content ? (
                         <div className="bubble-vero rounded-3xl rounded-tl-md px-4 py-3 text-zinc-100">
                           <Markdown text={m.content} />
+                          {m.checking && (
+                            <div className="mt-2">
+                              <ThinkingIndicator label="Checking the answer" />
+                            </div>
+                          )}
                         </div>
                       ) : m.status === "streaming" && approvals.length === 0 ? (
                         <ThinkingIndicator
@@ -1281,6 +1359,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                           </ul>
                         </div>
                       )}
+                      {m.check && <CheckBadge check={m.check} />}
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
                         {m.content && m.status !== "streaming" && <CopyButton text={m.content} />}
                         {m.status !== "streaming" && m.id > 0 && !sending && (

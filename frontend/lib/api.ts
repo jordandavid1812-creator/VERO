@@ -62,7 +62,16 @@ export type Message = {
   // The thinking mode of a reply, and a summary of its reasoning (if asked for).
   mode?: ThinkingMode | null;
   reasoning?: string | null;
+  // Self-check: a review of the reply (and the original, if it was revised).
+  check?: SelfCheck | null;
+  // While the reply is being reviewed (this page only).
+  checking?: boolean;
   created_at: string;
+};
+export type SelfCheck = {
+  status: "ok" | "revised" | "failed";
+  issues: { kind: string; note: string }[];
+  original?: string;
 };
 export type AttachmentRef = { id: string; name: string; kind: string };
 export type Source = {
@@ -531,6 +540,8 @@ export async function downloadExport(): Promise<void> {
 export type StreamEvent =
   | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string; mode?: ThinkingMode } }
   | { event: "reasoning"; data: { text: string } }
+  | { event: "checking"; data: Record<string, never> }
+  | { event: "checked"; data: { check: SelfCheck; text: string } }
   | { event: "delta"; data: { text: string } }
   | {
       event: "done";

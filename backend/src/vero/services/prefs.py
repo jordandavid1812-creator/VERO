@@ -119,6 +119,13 @@ REGISTRY: dict[str, Pref] = {
             "Folded under the reply. Off: the summary isn't asked for or kept.",
         ),
         Pref(
+            "chat.self_check", "choice", "deep", "Self-check answers", "Chat",
+            "A second look before you see the answer: one review, and one revision if it finds "
+            "a problem. Deep: Deep-mode replies. Factual: also replies with numbers, code, "
+            "dates or advice (costs more).",
+            choices=("off", "deep", "factual"),
+        ),
+        Pref(
             "chat.tool_steps", "choice", "collapsed", "Tool steps", "Chat",
             "Whether the steps Vero took are shown open or folded.",
             choices=("collapsed", "expanded"),

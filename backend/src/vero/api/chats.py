@@ -172,6 +172,7 @@ def get_chat(
                 sources=list(m.sources or []),
                 mode=m.mode,
                 reasoning=m.reasoning,
+                check=m.check,
                 created_at=m.created_at,
             )
             for m in path

@@ -100,6 +100,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "model": m.model,
                 "mode": m.mode,
                 "reasoning": m.reasoning,
+                "check": m.check,
                 "status": m.status,
                 "cost_usd": m.cost_usd,
                 "attachments": m.attachments or [],

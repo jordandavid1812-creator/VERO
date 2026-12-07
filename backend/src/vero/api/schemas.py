@@ -249,6 +249,7 @@ class MessageOut(BaseModel):
     sources: list[dict[str, Any]] = []
     mode: str | None = None
     reasoning: str | None = None
+    check: dict[str, Any] | None = None
     created_at: datetime
 
 

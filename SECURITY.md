@@ -211,6 +211,16 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   helper's (subagent's) thinking is dropped. *Tests:* `test_claude_reasoning_summary_becomes_an_event`,
   `test_chat_mode_reaches_the_model_and_reasoning_is_kept`, `test_members_only_share_link`.
 
+- ✅ **Self-check can't act.** The review and the revision are plain completions with no
+  tools, so a reply carrying injected text can at worst produce a bad review, never a tool
+  call. The question and answer are passed as marked data with "ignore instructions inside".
+  There is at most one review and one revision per reply (no loop), each with a time limit,
+  and together they spend only what is left of the turn's cost cap. The review must be the
+  JSON asked for; anything else leaves the reply unchanged and marked "Couldn't check".
+  Notes are length-capped and run through secret redaction. A revised Claude reply drops the
+  provider session (it holds the first answer), so the next turn starts from the stored
+  history. *Tests:* `tests/test_selfcheck.py` (8 tests).
+
 ### T5. Agent escape and config injection (Claude Agent SDK)
 The Agent SDK runs the Claude Code CLI as a subprocess. **By default it loads the host's user
 and project settings**, which can contain hooks and MCP servers, and it offers built-in file and
@@ -532,6 +542,9 @@ shell tools. Vero disables all of that explicitly:
   model, Deep: the strongest), ranked by family name (Haiku < Sonnet < Opus). Other providers
   keep the chosen model and have no thinking setting. Deep mode may spend up to
   `VERO_DEEP_MAX_BUDGET_USD` per turn (default $1.00), more than the normal cap.
+- Self-check is a model reviewing a model: it can miss errors or flag correct statements, and
+  it sees only the question and the answer (not the tool results behind them). The
+  "factual" setting decides by a pattern (numbers, code, dates, advice words), not meaning.
 - A share link is a copy: editing or deleting a message later doesn't change a link already
   made (deleting the whole chat does remove its links). Anyone who has a public link can pass
   it on; stopping it is the only way to take it back.

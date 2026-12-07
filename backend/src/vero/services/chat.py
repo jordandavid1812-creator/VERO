@@ -48,6 +48,7 @@ from vero.providers.base import (
 )
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 from vero.security.redact import redact
+from vero.services import selfcheck
 from vero.services.branches import newest_leaf, path_to
 from vero.services.compaction import (
     KEEP_RECENT_MANUAL,
@@ -367,6 +368,7 @@ class ChatService:
                 deep_max_budget_usd=self.settings.deep_max_budget_usd,
                 show_reasoning=show_reasoning,
             )
+            self_check_pref = str(user and self.prefs.value(db, user, "chat.self_check"))
             if tm.model_id != model_id:
                 provider, local_model = self.registry.resolve(tm.model_id)
             # Temporary chats neither use nor suggest memories.
@@ -484,6 +486,9 @@ class ChatService:
                 "turn_mode": tm,
                 "show_reasoning": show_reasoning,
                 "reasoning": [],
+                "self_check": self_check_pref,
+                "local_model": local_model,
+                "check": None,
                 "provider": provider,
                 "is_first_turn": not base,
                 "user_content": content,
@@ -703,13 +708,32 @@ class ChatService:
                             "data": {"approval_id": ev.approval_id, "decision": ev.decision},
                         }
                     elif isinstance(ev, TurnDone):
+                        text = ev.text or "".join(parts)
+                        cost, session_id = ev.cost_usd, ev.session_id
+                        # The check spends only what is left of this turn's cost cap.
+                        left = selfcheck.budget_left(request.max_budget_usd, cost)
+                        if left != 0.0 and selfcheck.wanted(prep["self_check"], prep["mode"], text):
+                            yield {"event": "checking", "data": {}}
+                            check = await selfcheck.run(
+                                provider,
+                                prep["local_model"],
+                                prep["user_content"],
+                                text,
+                                StorageScope(user_id, cid),
+                                left,
+                            )
+                            if check.cost_usd:
+                                cost = (cost or 0.0) + check.cost_usd
+                            if check.status == "revised" and check.text:
+                                text = check.text
+                                # The provider's session holds the first answer: don't resume it.
+                                session_id = None
+                                prep["drop_session"] = True
+                            prep["check"] = check.record()
+                            data = {"check": prep["check"], "text": text}
+                            yield {"event": "checked", "data": data}
                         msg_id, total = self._save_reply(
-                            user_id,
-                            prep,
-                            ev.text or "".join(parts),
-                            "complete",
-                            ev.cost_usd,
-                            ev.session_id,
+                            user_id, prep, text, "complete", cost, session_id
                         )
                         finished = True
                         yield {
@@ -803,12 +827,16 @@ class ChatService:
                 sources=_sources(prep["request"]),
                 mode=prep.get("mode"),
                 reasoning="\n\n".join(prep.get("reasoning") or []) or None,
+                check=prep.get("check") if status == "complete" else None,
             )
             db.add(msg)
             db.flush()
             conv.leaf_id = msg.id
             if cost:
                 conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
+            if prep.get("drop_session"):
+                conv.sdk_session_id = None
+                conv.sdk_leaf_id = None
             if status == "complete" and prep["provider"].name == "claude" and session_id:
                 req: ChatRequest = prep["request"]
                 # A session is only resumed when this matched already, so it is always
@@ -971,6 +999,7 @@ class ChatService:
                     sources=list(m.sources or []),
                     mode=m.mode,
                     reasoning=m.reasoning,
+                    check=m.check,
                     created_at=m.created_at,
                 )
                 db.add(c)
