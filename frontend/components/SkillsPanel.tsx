@@ -165,6 +165,17 @@ function SkillRow({ skill, onChanged }: { skill: Skill; onChanged: () => void })
             </pre>
           )}
         </div>
+        {skill.source === "server" && (
+          <label className="flex shrink-0 items-center gap-1 text-xs">
+            <input
+              type="checkbox"
+              checked={skill.enabled}
+              aria-label={`Use shared skill ${skill.name}`}
+              onChange={(e) => void run(() => api.toggleSharedSkill(skill.name, e.target.checked))}
+            />
+            On
+          </label>
+        )}
         {mine && (
           <div className="flex shrink-0 flex-col items-end gap-1">
             <label className="flex items-center gap-1 text-xs">

@@ -456,6 +456,10 @@ class SkillPatchIn(In):
     enabled: bool | None = None
 
 
+class SkillToggleIn(In):
+    enabled: bool
+
+
 class SkillOut(BaseModel):
     id: str | None
     name: str
@@ -492,10 +496,14 @@ class McpServerOut(BaseModel):
     name: str
     transport: Literal["program", "remote"]
     enabled: bool
-    status: Literal["off", "connecting", "ready", "error"]
+    status: Literal["off", "connecting", "sign_in", "ready", "error"]
     error: str | None
     users: Literal["owners", "all"]
     risk: str
+    auth: Literal["none", "oauth"]
+    signed_in: bool
+    sign_in_url: str | None
+    sandboxed: bool
     tools: list[McpToolOut]
     skipped: list[str]
 

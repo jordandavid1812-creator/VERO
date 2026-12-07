@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -28,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from vero.config import Settings
-from vero.models import Skill
+from vero.models import Skill, User
 from vero.security.text import has_hidden_chars
 from vero.services.audit import audit
 
@@ -161,8 +161,23 @@ def list_skills(db: Session, user_id: str, settings: Settings) -> list[SkillView
         for s in db.scalars(select(Skill).where(Skill.user_id == user_id).order_by(Skill.name))
     ]
     names = {s.name for s in own}
-    shared = [s for s in server_skills(settings.skills_path) if s.name not in names]
+    user = db.get(User, user_id)
+    off = set(user.disabled_skills or []) if user is not None else set()
+    shared = [
+        replace(s, enabled=s.name not in off)
+        for s in server_skills(settings.skills_path)
+        if s.name not in names
+    ]
     return own + shared
+
+
+def set_shared_enabled(db: Session, user: User, name: str, enabled: bool) -> None:
+    """Switch an operator skill off (or back on) for this user only."""
+    off = [n for n in (user.disabled_skills or []) if n != name]
+    if not enabled:
+        off.append(name)
+    user.disabled_skills = sorted(set(off))[: MAX_SERVER_SKILLS * 4]
+    audit(db, user.id, "skill.shared_toggled", name=name, enabled=enabled)
 
 
 def usable_skills(db: Session, user_id: str, settings: Settings) -> list[SkillView]:

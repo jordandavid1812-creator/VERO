@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+import regex
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from vero.agent.hooks import (
@@ -53,8 +54,9 @@ log = logging.getLogger("vero.hooks")
 
 MAX_FILE_BYTES = 100_000
 MAX_HOOKS = 100
-# Longer inputs are not searched in full; a deny rule then applies to be safe.
-MATCH_MAX_CHARS = 100_000
+# Time limit for one rule on one text. A rule that runs out of time counts as matched
+# (refuse, pause, or withhold the output): a slow rule must not become no rule.
+MATCH_SECONDS = 0.5
 _TOOL_PATTERN = r"^[a-z*][a-z0-9_*]{0,63}$"
 
 
@@ -69,8 +71,8 @@ def _regex(v: str | None) -> str | None:
     if v is None:
         return v
     try:
-        re.compile(v)
-    except re.error as exc:
+        regex.compile(v)
+    except regex.error as exc:
         raise ValueError(f"invalid regular expression: {exc}") from None
     return v
 
@@ -208,37 +210,49 @@ def build_hooks(path: Path, db: Database) -> tuple[HookRegistry, HookStatus]:
     return reg, status
 
 
+def _found(pattern: Any, text: str) -> bool:
+    """Search with a time limit. A search that runs out of time counts as a match, so a
+    slow rule refuses rather than lets through."""
+    try:
+        return pattern.search(text, timeout=MATCH_SECONDS) is not None
+    except TimeoutError:
+        log.warning("a hook rule took too long; treating it as matched")
+        return True
+
+
 def _pre_hook(rule: PreToolRule) -> PreToolHook:
-    pattern = re.compile(rule.match) if rule.match else None
+    pattern = regex.compile(rule.match) if rule.match else None
 
     async def hook(tool: str, args: dict[str, Any]) -> Effect | None:
         if not _tool_matches(rule.tools, tool):
             return None
-        if pattern is not None:
-            text = _input_text(args)
-            if len(text) <= MATCH_MAX_CHARS and not pattern.search(text):
-                return None
+        if pattern is not None and not _found(pattern, _input_text(args)):
+            return None
         return rule.action
 
     return hook
 
 
 def _post_hook(rule: PostToolRule) -> PostToolHook:
-    pattern = re.compile(rule.redact)
+    pattern = regex.compile(rule.redact)
 
     async def hook(tool: str, args: dict[str, Any], output: str) -> str:
         if not _tool_matches(rule.tools, tool):
             return output
-        return pattern.sub(rule.replacement.replace("\\", "\\\\"), output)
+        try:
+            return str(pattern.sub(lambda _m: rule.replacement, output, timeout=MATCH_SECONDS))
+        except TimeoutError:
+            log.warning("a redaction rule took too long; withholding the tool output")
+            return "[Output withheld: a server redaction rule could not finish in time.]"
 
     return hook
 
 
 def _prompt_hook(rule: PromptRule) -> PromptHook:
-    pattern = re.compile(rule.match)
+    pattern = regex.compile(rule.match)
 
     async def hook(text: str) -> None:
-        if len(text) > MATCH_MAX_CHARS or pattern.search(text):
+        if _found(pattern, text):
             raise HookBlocked(rule.message)
 
     return hook

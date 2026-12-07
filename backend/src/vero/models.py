@@ -49,6 +49,8 @@ class User(Base):
     permission_mode: Mapped[str] = mapped_column(String(16), default="ask")
     # Long-term memory on/off (M4). Off: memories are neither used nor proposed.
     memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Names of skills shared by the server operator that this user switched off.
+    disabled_skills: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
 class AuthSession(Base):
@@ -364,6 +366,23 @@ class Skill(Base):
     instructions: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class McpCredential(Base):
+    """OAuth tokens and client registration for one MCP connection, encrypted with the
+    server's secret key. Written only by the sign-in flow the owner starts."""
+
+    __tablename__ = "mcp_credentials"
+
+    server: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tokens: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_info: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signed_in_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )

@@ -164,10 +164,20 @@ the environment and are referenced as `${NAME}`:
       "tools": ["read_file", "list_directory"],
       "tool_risk": {"read_file": "safe", "list_directory": "safe"}
     },
+    "sandboxed": {
+      "command": "node",
+      "args": ["/app/server.js"],
+      "sandbox": {"image": "node:22-slim", "volumes": ["/srv/notes:/data:ro"]}
+    },
     "tickets": {
       "url": "https://mcp.example.com/mcp",
       "headers": {"Authorization": "Bearer ${TICKETS_TOKEN}"},
       "users": "all"
+    },
+    "calendar": {
+      "url": "https://calendar.example.com/mcp",
+      "auth": "oauth",
+      "scope": "calendar.read"
     }
   }
 }
@@ -175,9 +185,23 @@ the environment and are referenced as `${NAME}`:
 
 Options: `command`/`args`/`env`/`cwd` (local program) or `url`/`headers` (remote server);
 `tools` (only these are offered), `risk` (default `exec`: asks every time) and `tool_risk`,
-`users` (`owners` = owner and admins, the default; `all`), `timeout_seconds`, `enabled`.
+`users` (`owners` = owner and admins, the default; `all`), `timeout_seconds`, `enabled`,
+`resources` (default `true`: the server's resources are offered as a "list" and a "read" tool).
 A local program gets only the variables listed in `env` plus a few harmless system ones.
-Restart the API after editing the file. Then, in Settings → **Connections**, the owner reads
+
+- `sandbox` (local programs): runs the program in Docker with no network, a read-only root,
+  no capabilities and memory/CPU limits. Options: `image` (required), `network` (default
+  `false`), `memory` (`512m`), `cpus` (`1`), `volumes` (`/host/path:/container/path[:ro|:rw]`,
+  read-only by default). The image must contain the program. Needs Docker on the host; without
+  it the connection stays off.
+- `auth: "oauth"` (remote servers), with an optional `scope`: the connection shows **Needs
+  sign-in** and a **Sign in** button in Settings → **Connections**. The service's own page opens
+  in a new tab and sends you back to Vero. Tokens are stored encrypted; **Sign out** forgets
+  them. Set `VERO_PUBLIC_ORIGIN` to the address you open Vero at, since the service sends the
+  browser back to `<origin>/api/mcp/oauth/callback`.
+
+Changes to `mcp.json` and `hooks.json` are picked up within a few seconds (or press **Reload
+files**); no restart needed. Then, in Settings → **Connections**, the owner reads
 each tool's description and input and approves it. Tools appear to the model as
 `mcp_<connection>_<tool>`, so permission rules and hooks can name them (`mcp_files_*`).
 
@@ -194,7 +218,8 @@ each tool's description and input and approves it. Tools appear to the model as
 ```
 
 If the file exists but can't be used, every tool call is refused until it is fixed; the
-owner sees why in Settings → **Hooks**.
+owner sees why in Settings → **Hooks**. Each pattern has half a second per check; one that
+takes longer counts as a match (a redaction then withholds the whole output).
 
 **Skills**: open Skills in the sidebar, give one a name, a "when to use it" line and the
 instructions. Start a message with `/` to pick one. To share a skill with everyone, put
@@ -207,6 +232,8 @@ description: Turn rough notes into my weekly status report
 ---
 Use three headings: Done, Next, Blocked. One line per point.
 ```
+
+Each user can switch a shared skill off for themselves with its **On** box in Skills.
 
 ### Tools and permissions
 

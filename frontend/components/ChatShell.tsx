@@ -209,6 +209,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
+  // After signing in to a connection, the server sends the browser back to /?connected=name.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const name = url.searchParams.get("connected");
+    if (!name) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotice(`Signed in to ${name.slice(0, 32)}. New tools from it wait for your approval in Settings, Connections.`);
+    url.searchParams.delete("connected");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, []);
   const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);

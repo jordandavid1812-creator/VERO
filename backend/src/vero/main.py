@@ -8,6 +8,7 @@ import logging
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from sqlalchemy import func, select
@@ -43,6 +44,8 @@ from vero.services.accounts import issue_setup_token
 from vero.services.chat import ChatService
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
 
+HOOKS_WATCH_SECONDS = 3.0
+
 
 async def _sweep_temporary_chats(app: FastAPI) -> None:
     """Erase expired temporary chats now and every SWEEP_SECONDS."""
@@ -59,6 +62,37 @@ async def _sweep_temporary_chats(app: FastAPI) -> None:
         except Exception:
             log.exception("temporary chat sweep failed")
         await asyncio.sleep(SWEEP_SECONDS)
+
+
+def reload_hooks(app: FastAPI) -> None:
+    """Rebuild the hooks from the file. Replies already running keep the hooks they began
+    with; the next message uses the new ones."""
+    settings = app.state.settings
+    hooks, app.state.hooks_status = build_hooks(settings.hooks_config_path, app.state.db)
+    app.state.chat.hooks = hooks
+    app.state.hooks_signature = _signature(settings.hooks_config_path)
+
+
+def _signature(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+async def _watch_hooks(app: FastAPI) -> None:
+    """Apply edits to hooks.json within a few seconds, without a restart."""
+    log = logging.getLogger("vero.hooks")
+    path = app.state.settings.hooks_config_path
+    while True:
+        await asyncio.sleep(HOOKS_WATCH_SECONDS)
+        if _signature(path) != app.state.hooks_signature:
+            try:
+                reload_hooks(app)
+                log.info("hooks file reloaded")
+            except Exception:
+                log.exception("reloading the hooks file failed")
 
 
 def create_app(
@@ -81,8 +115,12 @@ def create_app(
         app.state.knowledge.resume_pending()
         sweeper = asyncio.create_task(_sweep_temporary_chats(app))
         await app.state.mcp.start()
+        hooks_watcher = asyncio.create_task(_watch_hooks(app))
         yield
         await app.state.mcp.stop()
+        hooks_watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await hooks_watcher
         sweeper.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await sweeper
@@ -103,12 +141,13 @@ def create_app(
     app.state.registry = registry
     app.state.knowledge = KnowledgeService(db, settings, embedder_for(settings))
     app.state.uploads = UploadSessions(settings.uploads_dir)
+    app.state.secret_box = load_secret_box(settings)
     hooks, app.state.hooks_status = build_hooks(settings.hooks_config_path, db)
-    app.state.mcp = McpManager(settings, db)
+    app.state.hooks_signature = _signature(settings.hooks_config_path)
+    app.state.mcp = McpManager(settings, db, box=app.state.secret_box)
     app.state.chat = ChatService(
         db, registry, settings, hooks=hooks, knowledge=app.state.knowledge, mcp=app.state.mcp
     )
-    app.state.secret_box = load_secret_box(settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds

@@ -10,6 +10,7 @@ const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something 
 const STATUS: Record<McpServer["status"], { text: string; cls: string }> = {
   ready: { text: "Connected", cls: "bg-emerald-500/15 text-emerald-300" },
   connecting: { text: "Connecting…", cls: "bg-sky-500/15 text-sky-300" },
+  sign_in: { text: "Needs sign-in", cls: "bg-amber-400/15 text-amber-200" },
   error: { text: "Not connected", cls: "bg-red-500/15 text-red-300" },
   off: { text: "Off", cls: "bg-zinc-500/15 text-zinc-400" },
 };
@@ -18,6 +19,12 @@ const STATE: Record<McpTool["state"], { text: string; cls: string }> = {
   approved: { text: "Approved", cls: "bg-emerald-500/15 text-emerald-300" },
   new: { text: "Needs review", cls: "bg-amber-400/15 text-amber-200" },
   changed: { text: "Changed since approval", cls: "bg-red-500/15 text-red-300" },
+};
+
+// Resources are offered as two built-in tools per connection.
+const TOOL_NAMES: Record<string, string> = {
+  "@resources/list": "List resources",
+  "@resources/read": "Read a resource",
 };
 
 const RISK: Record<string, string> = {
@@ -47,7 +54,7 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
   return (
     <li className="py-2" data-testid="mcp-tool" data-name={tool.name} data-state={tool.state}>
       <div className="flex flex-wrap items-center gap-2">
-        <code className="text-sm">{tool.name}</code>
+        <code className="text-sm">{TOOL_NAMES[tool.name] ?? tool.name}</code>
         <span className={`rounded-full px-2 py-0.5 text-[11px] ${STATE[tool.state].cls}`}>{STATE[tool.state].text}</span>
         <span className="text-[11px] text-zinc-500">{RISK[tool.risk] ?? tool.risk}</span>
       </div>
@@ -79,7 +86,7 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
             type="button"
             className={primary}
             disabled={busy}
-            aria-label={`Approve ${server} tool ${tool.name}`}
+            aria-label={`Approve ${server} tool ${TOOL_NAMES[tool.name] ?? tool.name}`}
             onClick={() => void decide(true)}
           >
             Approve
@@ -89,7 +96,7 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
             type="button"
             className={btn}
             disabled={busy}
-            aria-label={`Turn off ${server} tool ${tool.name}`}
+            aria-label={`Turn off ${server} tool ${TOOL_NAMES[tool.name] ?? tool.name}`}
             onClick={() => void decide(false)}
           >
             Turn off
@@ -115,11 +122,20 @@ export function Connections() {
     load().catch((e) => setError(errText(e)));
   }, [load]);
 
-  async function reconnect(name: string) {
+  // Status changes (connecting, waiting for sign-in) arrive on their own: poll while
+  // something is in progress.
+  const busy = data?.servers.some((s) => s.status === "connecting" || s.status === "sign_in");
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => void load().catch(() => {}), 2000);
+    return () => clearInterval(t);
+  }, [busy, load]);
+
+  async function act(fn: () => Promise<unknown>, after = 800) {
     setError(null);
     try {
-      await api.reconnectMcp(name);
-      setTimeout(() => void load().catch(() => {}), 1500);
+      await fn();
+      setTimeout(() => void load().catch(() => {}), after);
     } catch (e) {
       setError(errText(e));
     }
@@ -143,6 +159,14 @@ export function Connections() {
           The connections file can&apos;t be used, so no connection was started: {data.error}
         </p>
       )}
+      <button
+        type="button"
+        className={`${btn} text-xs`}
+        onClick={() => void act(() => api.reloadExtensions(), 300)}
+        title="Read mcp.json and hooks.json again (changes are also picked up on their own within seconds)"
+      >
+        Reload files
+      </button>
       {data && data.servers.length === 0 && !data.error && (
         <p className="text-sm text-zinc-500">No connections are configured.</p>
       )}
@@ -154,18 +178,47 @@ export function Connections() {
               {STATUS[s.status].text}
             </span>
             <span className="text-[11px] text-zinc-500">
-              {s.transport === "program" ? "Local program" : "Remote server"} ·{" "}
-              {s.users === "all" ? "everyone" : "owner and admins"}
+              {s.transport === "program" ? (s.sandboxed ? "Local program, runs in Docker" : "Local program") : "Remote server"}{" "}
+              · {s.users === "all" ? "everyone" : "owner and admins"}
             </span>
             <button
               type="button"
               className={`${btn} ml-auto py-1 text-xs`}
               aria-label={`Reconnect ${s.name}`}
-              onClick={() => void reconnect(s.name)}
+              onClick={() => void act(() => api.reconnectMcp(s.name))}
             >
               Reconnect
             </button>
           </div>
+          {s.status === "sign_in" && s.sign_in_url && (
+            <div className="mt-2 rounded-lg bg-amber-400/10 p-2 text-sm text-amber-100" data-testid="mcp-sign-in">
+              <p>
+                {s.name} asks you to sign in. A new tab opens the service&apos;s own sign-in page; afterwards it sends
+                you back here.
+              </p>
+              <a
+                href={s.sign_in_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`${primary} mt-2 inline-block`}
+              >
+                Sign in to {s.name}
+              </a>
+            </div>
+          )}
+          {s.auth === "oauth" && s.signed_in && s.status !== "sign_in" && (
+            <button
+              type="button"
+              className="mt-1 text-xs text-zinc-400 hover:underline"
+              aria-label={`Sign out of ${s.name}`}
+              onClick={() => {
+                if (window.confirm(`Sign out of ${s.name}? Vero forgets its saved sign-in.`))
+                  void act(() => api.signOutMcp(s.name), 1500);
+              }}
+            >
+              Sign out
+            </button>
+          )}
           {s.error && <p className="mt-1 text-xs text-red-300">{s.error}</p>}
           {s.tools.length > 0 && (
             <ul className="mt-2 divide-y divide-zinc-800">

@@ -161,10 +161,14 @@ export type McpServer = {
   name: string;
   transport: "program" | "remote";
   enabled: boolean;
-  status: "off" | "connecting" | "ready" | "error";
+  status: "off" | "connecting" | "sign_in" | "ready" | "error";
   error: string | null;
   users: "owners" | "all";
   risk: Risk;
+  auth: "none" | "oauth";
+  signed_in: boolean;
+  sign_in_url: string | null;
+  sandboxed: boolean;
   tools: McpTool[];
   skipped: string[];
 };
@@ -355,6 +359,10 @@ export const api = {
     request<McpOverview>("POST", "/api/mcp/approvals", { server, tool, approve }),
   reconnectMcp: (server: string) => request<void>("POST", `/api/mcp/${encodeURIComponent(server)}/reconnect`),
   hooks: () => request<HooksStatus>("GET", "/api/hooks"),
+  reloadExtensions: () => request<unknown>("POST", "/api/extensions/reload"),
+  signOutMcp: (server: string) => request<void>("POST", `/api/mcp/${encodeURIComponent(server)}/sign-out`),
+  toggleSharedSkill: (name: string, enabled: boolean) =>
+    request<Skill>("PUT", `/api/skills/shared/${encodeURIComponent(name)}`, { enabled }),
   decideApproval: (chatId: string, approvalId: string, decision: "allow" | "deny", remember = false) =>
     request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };

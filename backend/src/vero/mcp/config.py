@@ -47,6 +47,45 @@ class McpConfigError(Exception):
     """The connection file cannot be used. The message is safe to show the owner."""
 
 
+class Sandbox(BaseModel):
+    """Run a local program inside a throwaway Docker container instead of directly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    image: str = Field(pattern=r"^[a-z0-9][a-z0-9._/:@-]*$", max_length=300)
+    # Off by default: the program can't reach the network (servers that download their
+    # code on start, like "npx -y ...", need it, or an image with the code built in).
+    network: bool = False
+    memory: str = Field(default="512m", pattern=r"^[0-9]+[kmg]$")
+    cpus: str = Field(default="1", pattern=r"^[0-9]+(\.[0-9]+)?$")
+    # Host folders to share, "<absolute host path>:<container path>", read-only unless
+    # ":rw" is added.
+    volumes: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("volumes")
+    @classmethod
+    def _volumes(cls, v: list[str]) -> list[str]:
+        for item in v:
+            parse_volume(item)
+        return v
+
+
+def parse_volume(item: str) -> tuple[str, str, bool]:
+    """ "<host>:<container>[:ro|:rw]" -> (host, container, read_only). Raises ValueError."""
+    spec, read_only = item, True
+    if spec.endswith(":rw"):
+        spec, read_only = spec[:-3], False
+    elif spec.endswith(":ro"):
+        spec = spec[:-3]
+    host, sep, target = spec.rpartition(":")
+    absolute_host = host.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", host) is not None
+    if not sep or not target.startswith("/") or not absolute_host:
+        raise ValueError(f"volume {item!r}: use <absolute host path>:<container path>")
+    if any(c in item for c in ",=\n"):
+        raise ValueError(f"volume {item!r} contains characters unsafe for --mount")
+    return host, target, read_only
+
+
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -58,6 +97,14 @@ class ServerConfig(BaseModel):
     # ... or a remote server (Streamable HTTP).
     url: str | None = Field(default=None, pattern=r"^https?://", max_length=2000)
     headers: dict[str, str] = Field(default_factory=dict)
+    # "oauth": the owner signs in to the remote service from Settings (tokens are kept
+    # encrypted in the database and refreshed automatically).
+    auth: Literal["none", "oauth"] = "none"
+    scope: str | None = Field(default=None, max_length=500)
+    # Local programs only: run inside Docker (see Sandbox).
+    sandbox: Sandbox | None = None
+    # Offer the server's resources (as two tools: list and read), if it has any.
+    resources: bool = True
 
     enabled: bool = True
     # Risk class for every tool of this connection unless tool_risk says otherwise. The
@@ -76,8 +123,12 @@ class ServerConfig(BaseModel):
             raise ValueError("give either command (local program) or url (remote server)")
         if self.url is not None and (self.args or self.env or self.cwd):
             raise ValueError("args, env and cwd are for local programs (command)")
-        if self.command is not None and self.headers:
-            raise ValueError("headers are for remote servers (url)")
+        if self.command is not None and (self.headers or self.auth != "none" or self.scope):
+            raise ValueError("headers, auth and scope are for remote servers (url)")
+        if self.url is not None and self.sandbox is not None:
+            raise ValueError("sandbox is for local programs (command)")
+        if self.auth == "oauth" and any(k.lower() == "authorization" for k in self.headers):
+            raise ValueError("with auth oauth, don't set an Authorization header")
         return self
 
     @field_validator("env", "headers")

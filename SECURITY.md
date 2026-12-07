@@ -146,8 +146,20 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   for it plus the MCP SDK's short list of harmless system ones (PATH and the like), so Vero's own
   keys (`ANTHROPIC_API_KEY`, `VERO_SECRET_KEY`, …) never reach it. Remote connections don't follow
   redirects and ignore proxy variables. *Tests:* `test_config_file_checks`,
+  `test_remote_connection_over_http_with_resources`,
   `test_real_stdio_server_gets_only_listed_environment` (runs a real stdio MCP server and checks
   which variables it can see).
+- ✅ (M6+) **Connection sign-in (OAuth).** A remote connection with `auth: "oauth"` signs in with
+  OAuth 2.1 (authorization code with PKCE, dynamic client registration). Only the owner sees the
+  sign-in link, and it is shown only if it is https (or http on localhost). The browser comes
+  back to `/api/mcp/oauth/callback`, which needs the owner's session and a `state` that matches
+  the waiting sign-in, and gives up after 10 minutes. Tokens and the client registration are
+  stored Fernet-encrypted with `VERO_SECRET_KEY` (table `mcp_credentials`), never in the file or
+  in logs; a value that can't be decrypted counts as signed out. "Sign out" stops the connection
+  first, then deletes the tokens. Sign-in and sign-out are audited. An `Authorization` header and
+  `auth: "oauth"` can't be combined. *Test:* `test_remote_connection_sign_in_with_oauth` (a real
+  OAuth server and MCP server over HTTP: redirect, callback, encrypted tokens, reuse after a
+  restart without signing in again, sign-out).
 - ✅ **Encrypted DB fields:** secrets stored in the database (2FA seeds)
   are Fernet-encrypted (AES-128-CBC + HMAC-SHA256) with `VERO_SECRET_KEY`. If that variable is
   unset, a key is generated once into `data/secret.key` (mode 0600, never overwritten). That
@@ -229,18 +241,35 @@ shell tools. Vero disables all of that explicitly:
   - risk defaults to `exec` (asks in every mode). Connection tools can never be "always allowed",
     whatever their risk, because they can change;
   - by default only the owner and admins can use a connection (`users: "all"` opens it to
-    everyone). Only the owner can approve tools or reconnect.
+    everyone). Only the owner can approve tools, reconnect, sign out or reload the files;
+  - **resources** (M6+) are offered as two tools per connection (list and read), approved and
+    pinned like any other tool, with output treated as untrusted. They appear only if the server
+    has at least one resource; `resources: false` hides them;
+  - **sandbox** (M6+): a local program with a `sandbox` block runs in Docker with no network (by
+    default), a read-only root, all capabilities dropped, no new privileges, user 65534, and
+    memory, CPU and process limits. Only folders listed in `volumes` are mounted (read-only unless
+    `:rw`). Environment values are passed by name, so they never appear on a command line. If
+    Docker isn't installed the connection stays off and says why: it never falls back to running
+    unsandboxed;
+  - **live reload** (M6+): changes to `mcp.json` and `hooks.json` apply within about 3 seconds,
+    or at once with "Reload files". Changed connections restart; unchanged ones keep running.
+    Approvals stay pinned to fingerprints, so a reload can't approve anything. A file that
+    becomes broken stops every connection (or refuses every tool call, for hooks).
   - *Tests:* `test_tool_names_and_schemas`, `test_render_result`,
     `test_broken_config_starts_no_connection`,
     `test_mcp_tools_need_owner_approval_and_are_pinned`,
     `test_mcp_review_is_owner_only_and_tools_follow_users_setting`,
-    `test_mcp_exec_tools_are_approved_once_only`, E2E `connections: approve a tool…`.
+    `test_mcp_exec_tools_are_approved_once_only`, `test_connection_file_changes_apply_without_restart`,
+    `test_docker_sandbox_flags`, `test_sandbox_config_rules`,
+    `test_sandboxed_connection_without_docker_says_so`, E2E `connections: approve a tool…`.
 - ✅ (M6) **Operator hooks** (`hooks.json`) can deny or ask before a tool call, redact text from
   tool output, refuse a message, or audit finished replies. They can never allow (the schema
   has no such action), and there are no command hooks. If the file exists but can't be used,
-  every tool call is refused until it is fixed, and the owner sees the reason. Inputs longer than
-  100 KB are not searched; a deny or refuse rule then applies. *Tests:* `test_hooks_file_rules`,
-  `test_hook_ask_and_broken_file_fails_closed`.
+  every tool call is refused until it is fixed, and the owner sees the reason. Each pattern gets
+  half a second per check (the `regex` engine's timeout); one that runs out counts as a match, so
+  a deny or refuse rule applies and a redaction rule withholds the whole output. *Tests:*
+  `test_hooks_file_rules`, `test_hook_ask_and_broken_file_fails_closed`,
+  `test_slow_hook_rules_fail_closed`, `test_hooks_file_changes_apply_without_restart`.
 - ⚠️ **Security wins:** no hook runs a program. A command hook would let whoever edits one file
   run code on the server on every message. Operators who need that can write a code hook.
 - ⚠️ **Security wins:** the shell tool is not available under `docker compose`. Enabling it there
@@ -419,20 +448,19 @@ shell tools. Vero disables all of that explicitly:
   asks for it.
 - ⏳ Layered settings changes (M7).
 
-## Known gaps (as of M6)
-- MCP: only tools are used (no resources, prompts or sampling). The server may ask for those;
-  Vero doesn't offer them. Remote connections support static headers only, with no OAuth sign-in.
-  Editing `mcp.json` or `hooks.json` needs an API restart.
-- A connection tool's behaviour isn't pinned, only its description and schema: an approved tool
-  can still return different results. Its output is always treated as untrusted.
-- A local MCP program runs with the API's own operating-system user and file access, with no
-  sandbox. Run only servers you trust, or point `command` at a container (`docker run …`).
-- The real stdio test runs on the dev machine (Windows). The Streamable HTTP transport is wired
-  in but was not tested against a live remote MCP server during development.
-- Hook regular expressions are written by the operator. A badly written one can be slow on large
-  inputs (inputs over 100 KB are not searched).
-- Users can't switch off a skill shared by the operator (they can override it with one of their
-  own under the same name).
+## Known gaps (as of M6, after the follow-up fixes)
+- ⚠️ **Security wins:** MCP prompts and sampling stay off. Sampling would let a connected server
+  spend the owner's model budget and see what it sends; prompts overlap with skills, which the
+  user controls.
+- A connection tool's behaviour can't be pinned, only its description and schema: an approved
+  tool can still return different results. Its output is always treated as untrusted.
+- A local MCP program **without** a `sandbox` block still runs with the API's own user and file
+  access. The Docker sandbox flags are unit-tested, but no live Docker daemon was available
+  during development.
+- During OAuth sign-in, Vero fetches the authorization server's metadata from addresses the MCP
+  server names. Those requests are not run through the web-fetch address checks; add only
+  servers you trust.
+- Users can switch off a shared skill for themselves; the operator can't force one on.
 - Summaries are written by a model and can leave things out. All messages stay stored and
   visible, the summary is shown, and the user can edit or branch from any earlier message.
 - Chat size for automatic summarising is counted in characters (about 4 per token), not exact

@@ -54,6 +54,10 @@ test("connections: approve a tool, then Vero can use it", async ({ page }) => {
   // Other tools stay off until reviewed.
   await expect(server.locator('[data-testid="mcp-tool"][data-name="echo"]')).toHaveAttribute("data-state", "new");
   await expect(settings.getByTestId("hooks")).toContainText("No hooks are configured.");
+  // Reloading unchanged files keeps the connection and the approval.
+  await settings.getByRole("button", { name: "Reload files" }).click();
+  await expect(server.getByTestId("mcp-status")).toHaveText("Connected");
+  await expect(server.locator('[data-testid="mcp-tool"][data-name="add"]')).toHaveAttribute("data-state", "approved");
   await settings.getByRole("button", { name: "Close settings" }).click();
 
   await openSidebarIfMobile(page);
