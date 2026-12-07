@@ -1194,6 +1194,11 @@ class McpManager:
                     scope=StorageScope(caller.user_id, caller.conversation_id),
                     max_budget_usd=money,
                 )
+        except asyncio.CancelledError:
+            # Stopped mid-request: it may already have cost something, so it still
+            # counts against the hourly limit after a restart.
+            self._audit_sampling(st, caller, "cancelled", size, 0, 0.0)
+            raise
         except Exception as exc:
             log.warning("MCP %s: sampling failed: %s", st.name, _short(exc))
             # Counted against the hourly limit after a restart, like the attempt above.

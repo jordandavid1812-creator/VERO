@@ -91,23 +91,44 @@ async def test_limits_apply(ctx: ToolContext) -> None:
     assert pids == "128" and int(memory) == 512 * 1024 * 1024
 
 
+async def still_running(marker: str, wait: bool = True) -> bool:
+    """Whether a container whose command contains marker is running (waiting up to 10 s
+    for it to go away, unless wait is False)."""
+    assert DOCKER
+    for _ in range(20 if wait else 1):
+        ps = await asyncio.create_subprocess_exec(
+            DOCKER, "ps", "--no-trunc", "--format", "{{.Command}}",
+            stdout=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+        if marker not in (await ps.communicate())[0].decode():
+            return False
+        if wait:
+            await asyncio.sleep(0.5)
+    return True
+
+
 async def test_timeout_stops_the_container(ctx: ToolContext) -> None:
     ctx.settings = ctx.settings.model_copy(update={"shell_timeout_seconds": 3})
     marker = f"vero-timeout-{time.monotonic_ns()}"
     with pytest.raises(ToolError, match="Timed out"):
         await run(ctx, f"echo {marker} >/dev/null; sleep 120")
-    assert DOCKER
-    running = ""
-    for _ in range(20):
-        ps = await asyncio.create_subprocess_exec(
-            DOCKER, "ps", "--no-trunc", "--format", "{{.Command}}",
-            stdout=asyncio.subprocess.PIPE,
-        )  # fmt: skip
-        running = (await ps.communicate())[0].decode()
-        if marker not in running:
+    assert not await still_running(marker), "the container kept running after the time limit"
+
+
+async def test_stop_ends_the_command(ctx: ToolContext) -> None:
+    # Pressing Stop cancels the tool call; the command in the container must end too.
+    marker = f"vero-cancel-{time.monotonic_ns()}"
+    task = asyncio.create_task(run(ctx, f"echo {marker} >/dev/null; sleep 120"))
+    for _ in range(40):
+        if await still_running(marker, wait=False):
             break
-        await asyncio.sleep(0.5)
-    assert marker not in running, "the container kept running after the time limit"
+        await asyncio.sleep(0.25)
+    else:
+        pytest.fail("the command never started")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not await still_running(marker), "the container kept running after Stop"
 
 
 def test_docker_is_on_path() -> None:
