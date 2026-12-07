@@ -1,0 +1,305 @@
+"""Runs one chat turn: persist the user message, stream the provider, persist the reply."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import AsyncIterator
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from nova.config import Settings
+from nova.db import Database
+from nova.models import Conversation, Message, Preset, utcnow
+from nova.providers.base import ChatRequest, ChatTurn, TextDelta, TurnDone, TurnError
+from nova.providers.registry import ProviderRegistry, UnknownModelError
+
+log = logging.getLogger("nova.chat")
+
+TITLE_SYSTEM_PROMPT = (
+    "You write short titles for chat conversations. Reply with only the title: "
+    "3 to 6 words, no quotes, no punctuation at the end."
+)
+DEFAULT_TITLE = "New chat"
+TITLE_MAX = 60
+
+
+class ConversationBusyError(RuntimeError):
+    pass
+
+
+class ConversationNotFoundError(LookupError):
+    pass
+
+
+def clean_title(raw: str) -> str:
+    line = next((ln for ln in raw.strip().splitlines() if ln.strip()), "")
+    line = re.sub(r"^(title\s*:\s*)", "", line.strip(), flags=re.I)
+    line = line.strip().strip("\"'`*#").strip()
+    line = re.sub(r"\s+", " ", line).rstrip(".!?:;,")
+    return line[:TITLE_MAX].strip()
+
+
+def fallback_title(first_message: str) -> str:
+    words = re.sub(r"\s+", " ", first_message).strip().split(" ")[:6]
+    return clean_title(" ".join(words)) or DEFAULT_TITLE
+
+
+def get_owned_conversation(db: Session, user_id: str, conversation_id: str) -> Conversation:
+    conv = db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id, Conversation.user_id == user_id
+        )
+    )
+    if conv is None:
+        raise ConversationNotFoundError(conversation_id)
+    return conv
+
+
+class ChatService:
+    def __init__(self, db: Database, registry: ProviderRegistry, settings: Settings) -> None:
+        self.db = db
+        self.registry = registry
+        self.settings = settings
+        self._busy: set[str] = set()
+        self._titles_pending: set[str] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    # -- turn ------------------------------------------------------------------------
+    async def run_turn(
+        self, user_id: str, conversation_id: str, content: str, model_id: str | None
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield SSE-ready events: start, delta*, then done or error.
+
+        Raises ConversationNotFoundError / UnknownModelError / ConversationBusyError
+        before the first event, so the API can answer with a normal HTTP error.
+        """
+        if conversation_id in self._busy:
+            raise ConversationBusyError(conversation_id)
+        prep = self._prepare(user_id, conversation_id, content, model_id)
+        self._busy.add(conversation_id)
+        return self._stream(user_id, prep)
+
+    def _prepare(
+        self, user_id: str, conversation_id: str, content: str, model_id: str | None
+    ) -> dict[str, Any]:
+        with self.db.session() as db:
+            conv = get_owned_conversation(db, user_id, conversation_id)
+            model_id = model_id or conv.model
+            provider, local_model = self.registry.resolve(model_id)  # UnknownModelError
+            system_prompt: str | None = None
+            if conv.preset_id:
+                preset = db.scalar(
+                    select(Preset).where(Preset.id == conv.preset_id, Preset.user_id == user_id)
+                )
+                if preset and preset.system_prompt.strip():
+                    system_prompt = preset.system_prompt
+
+            prior = list(
+                db.scalars(
+                    select(Message)
+                    .where(Message.conversation_id == conv.id, Message.user_id == user_id)
+                    .order_by(Message.seq)
+                )
+            )
+            last_seq = prior[-1].seq if prior else 0
+            history = [
+                ChatTurn(role=m.role, content=m.content)  # type: ignore[arg-type]
+                for m in prior
+                if m.status == "complete" and m.role in ("user", "assistant")
+            ]
+            resume = None
+            if (
+                provider.name == "claude"
+                and conv.sdk_session_id
+                and conv.sdk_last_seq is not None
+                and conv.sdk_last_seq == last_seq
+            ):
+                resume = conv.sdk_session_id
+
+            user_msg = Message(
+                conversation_id=conv.id,
+                user_id=user_id,
+                seq=last_seq + 1,
+                role="user",
+                content=content,
+                model=model_id,
+            )
+            db.add(user_msg)
+            conv.model = model_id
+            conv.updated_at = utcnow()
+            db.commit()
+            return {
+                "conversation_id": conv.id,
+                "user_message_id": user_msg.id,
+                "assistant_seq": last_seq + 2,
+                "model_id": model_id,
+                "provider": provider,
+                "is_first_turn": not prior,
+                "needs_title": not conv.title_generated and conv.id not in self._titles_pending,
+                "request": ChatRequest(
+                    model=local_model,
+                    system_prompt=system_prompt,
+                    history=history,
+                    user_message=content,
+                    resume_session_id=resume,
+                    max_turns=self.settings.max_turns,
+                    max_budget_usd=self.settings.max_budget_usd,
+                ),
+            }
+
+    async def _stream(self, user_id: str, prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        cid: str = prep["conversation_id"]
+        request: ChatRequest = prep["request"]
+        provider = prep["provider"]
+        parts: list[str] = []
+        finished = False
+        try:
+            yield {
+                "event": "start",
+                "data": {
+                    "conversation_id": cid,
+                    "user_message_id": prep["user_message_id"],
+                    "model": prep["model_id"],
+                },
+            }
+            attempt_resume = request.resume_session_id is not None
+            while True:
+                retry = False
+                async for ev in provider.stream(request):
+                    if isinstance(ev, TextDelta):
+                        parts.append(ev.text)
+                        yield {"event": "delta", "data": {"text": ev.text}}
+                    elif isinstance(ev, TurnDone):
+                        msg_id, total = self._save_reply(
+                            user_id,
+                            prep,
+                            ev.text or "".join(parts),
+                            "complete",
+                            ev.cost_usd,
+                            ev.session_id,
+                        )
+                        finished = True
+                        yield {
+                            "event": "done",
+                            "data": {
+                                "message_id": msg_id,
+                                "cost_usd": ev.cost_usd,
+                                "total_cost_usd": total,
+                            },
+                        }
+                        if prep["needs_title"]:
+                            self._spawn_title(
+                                user_id, cid, prep["model_id"], request.user_message, ev.text
+                            )
+                        return
+                    elif isinstance(ev, TurnError):
+                        if attempt_resume and not parts:
+                            # Stored SDK session unusable (e.g. data dir reset):
+                            # start a fresh session with the history inlined.
+                            log.info("resume failed for %s; retrying without resume", cid)
+                            request.resume_session_id = None
+                            attempt_resume = False
+                            retry = True
+                            break
+                        self._save_reply(user_id, prep, "".join(parts), "error", None, None)
+                        finished = True
+                        yield {"event": "error", "data": {"message": ev.message}}
+                        return
+                if not retry:
+                    break
+            if not finished:
+                self._save_reply(user_id, prep, "".join(parts), "error", None, None)
+                finished = True
+                yield {"event": "error", "data": {"message": "The model ended unexpectedly."}}
+        finally:
+            if not finished:
+                # Client disconnected or task cancelled mid-stream: keep what we have.
+                try:
+                    self._save_reply(user_id, prep, "".join(parts), "stopped", None, None)
+                except Exception:
+                    log.exception("failed to save stopped reply for %s", cid)
+            self._busy.discard(cid)
+
+    def _save_reply(
+        self,
+        user_id: str,
+        prep: dict[str, Any],
+        text: str,
+        status: str,
+        cost: float | None,
+        session_id: str | None,
+    ) -> tuple[int, float]:
+        with self.db.session() as db:
+            conv = get_owned_conversation(db, user_id, prep["conversation_id"])
+            msg = Message(
+                conversation_id=conv.id,
+                user_id=user_id,
+                seq=prep["assistant_seq"],
+                role="assistant",
+                content=text,
+                model=prep["model_id"],
+                status=status,
+                cost_usd=cost,
+            )
+            db.add(msg)
+            if cost:
+                conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
+            if status == "complete" and prep["provider"].name == "claude" and session_id:
+                conv.sdk_session_id = session_id
+                conv.sdk_last_seq = prep["assistant_seq"]
+            conv.updated_at = utcnow()
+            db.commit()
+            return msg.id, conv.total_cost_usd
+
+    # -- titles ------------------------------------------------------------------
+    def _spawn_title(
+        self, user_id: str, cid: str, model_id: str, first_user: str, reply: str
+    ) -> None:
+        if cid in self._titles_pending:
+            return
+        self._titles_pending.add(cid)
+        task = asyncio.create_task(self.generate_title(user_id, cid, model_id, first_user, reply))
+        self._tasks.add(task)
+
+        def _done(t: asyncio.Task[None]) -> None:
+            self._tasks.discard(t)
+            self._titles_pending.discard(cid)
+
+        task.add_done_callback(_done)
+
+    async def generate_title(
+        self, user_id: str, cid: str, model_id: str, first_user: str, reply: str
+    ) -> None:
+        title = ""
+        cost: float | None = None
+        try:
+            provider, local_model = self.registry.resolve(model_id)
+            prompt = f"User: {first_user[:2000]}\n\nAssistant: {reply[:1000]}"
+            result = await asyncio.wait_for(
+                provider.complete(local_model, TITLE_SYSTEM_PROMPT, prompt), timeout=60
+            )
+            title, cost = clean_title(result.text), result.cost_usd
+        except (UnknownModelError, Exception) as exc:
+            log.info("title generation failed for %s: %s", cid, type(exc).__name__)
+        title = title or fallback_title(first_user)
+        with self.db.session() as db:
+            try:
+                conv = get_owned_conversation(db, user_id, cid)
+            except ConversationNotFoundError:
+                return
+            if conv.title_generated or conv.title != DEFAULT_TITLE:
+                conv.title_generated = True  # user renamed it meanwhile; keep theirs
+            else:
+                conv.title = title
+                conv.title_generated = True
+            if cost:
+                conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
+            db.commit()
+
+    async def wait_for_background(self) -> None:
+        if self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)

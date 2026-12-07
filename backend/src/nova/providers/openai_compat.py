@@ -1,0 +1,133 @@
+"""Plain chat against any OpenAI-compatible /chat/completions endpoint.
+
+Tool calling for these models arrives in M2; M1 is streaming chat only.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+
+from nova.config import OpenAICompatEndpoint
+from nova.providers.base import (
+    ChatRequest,
+    Completion,
+    ModelInfo,
+    ProviderEvent,
+    TextDelta,
+    TurnDone,
+    TurnError,
+)
+from nova.providers.claude import DEFAULT_SYSTEM_PROMPT
+from nova.security.redact import redact
+
+log = logging.getLogger("nova.providers.openai_compat")
+
+
+class OpenAICompatProvider:
+    def __init__(
+        self,
+        endpoint: OpenAICompatEndpoint,
+        timeout: float = 300.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.name = endpoint.name
+        self._endpoint = endpoint
+        self._timeout = timeout
+        self._transport = transport
+
+    def models(self) -> list[ModelInfo]:
+        return [
+            ModelInfo(
+                id=f"{self.name}:{m}", provider=self.name, model=m, label=f"{m} ({self.name})"
+            )
+            for m in self._endpoint.models
+        ]
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"content-type": "application/json"}
+        if self._endpoint.api_key_env:
+            key = os.environ.get(self._endpoint.api_key_env)
+            if key:
+                headers["authorization"] = f"Bearer {key}"
+        return headers
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self._endpoint.base_url.rstrip("/") + "/",
+            timeout=httpx.Timeout(self._timeout, connect=10.0),
+            transport=self._transport,
+            follow_redirects=False,
+        )
+
+    @staticmethod
+    def _messages(req: ChatRequest) -> list[dict[str, str]]:
+        msgs = [{"role": "system", "content": req.system_prompt or DEFAULT_SYSTEM_PROMPT}]
+        msgs += [{"role": t.role, "content": t.content} for t in req.history]
+        msgs.append({"role": "user", "content": req.user_message})
+        return msgs
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
+        body: dict[str, Any] = {
+            "model": request.model,
+            "messages": self._messages(request),
+            "stream": True,
+        }
+        parts: list[str] = []
+        try:
+            async with (
+                self._client() as client,
+                client.stream(
+                    "POST", "chat/completions", json=body, headers=self._headers()
+                ) as resp,
+            ):
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    log.warning(
+                        "%s returned HTTP %s: %s",
+                        self.name,
+                        resp.status_code,
+                        redact(resp.text[:500]),
+                    )
+                    yield TurnError(f"{self.name} returned HTTP {resp.status_code}.")
+                    return
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    for choice in chunk.get("choices") or []:
+                        text = (choice.get("delta") or {}).get("content")
+                        if text:
+                            parts.append(text)
+                            yield TextDelta(text)
+        except httpx.HTTPError as exc:
+            log.warning("%s stream failed: %s", self.name, redact(repr(exc)))
+            yield TurnError(f"Could not reach {self.name}.")
+            return
+        yield TurnDone(text="".join(parts))
+
+    async def complete(self, model: str, system_prompt: str, prompt: str) -> Completion:
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": False,
+        }
+        async with self._client() as client:
+            resp = await client.post("chat/completions", json=body, headers=self._headers())
+            resp.raise_for_status()
+            data = resp.json()
+        return Completion(text=str(data["choices"][0]["message"]["content"] or ""))

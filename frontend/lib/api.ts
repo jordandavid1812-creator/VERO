@@ -1,0 +1,161 @@
+// Typed client for the Nova API. Same-origin only; cookies carry the session.
+
+export type User = { id: string; username: string; role: string };
+export type AuthStatus = { setup_required: boolean; user: User | null };
+export type ModelInfo = { id: string; provider: string; label: string };
+export type Chat = {
+  id: string;
+  title: string;
+  model: string;
+  preset_id: string | null;
+  total_cost_usd: number;
+  created_at: string;
+  updated_at: string;
+};
+export type Message = {
+  id: number;
+  seq: number;
+  role: "user" | "assistant";
+  content: string;
+  model: string | null;
+  status: "complete" | "error" | "stopped" | "streaming";
+  cost_usd: number | null;
+  created_at: string;
+};
+export type ChatDetail = Chat & { messages: Message[] };
+export type Preset = {
+  id: string;
+  name: string;
+  system_prompt: string;
+  model: string | null;
+  tools: string[];
+  knowledge: string[];
+  updated_at: string;
+};
+export type SearchHit = {
+  conversation_id: string;
+  title: string;
+  message_id: number | null;
+  snippet: string;
+};
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function csrfToken(): string {
+  const m = document.cookie.match(/(?:^|;\s*)nova_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+export async function ensureCsrf(): Promise<void> {
+  if (!csrfToken()) await fetch("/api/auth/csrf", { credentials: "same-origin" });
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (method !== "GET") headers["x-csrf-token"] = csrfToken();
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: "same-origin",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiError(res.status, await errorText(res));
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+async function errorText(res: Response): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data.detail === "string") return data.detail;
+    if (Array.isArray(data.detail)) return data.detail.map((d: { msg: string }) => d.msg).join("; ");
+  } catch {
+    /* not JSON */
+  }
+  return `Request failed (${res.status})`;
+}
+
+export const api = {
+  status: () => request<AuthStatus>("GET", "/api/auth/status"),
+  setup: (username: string, password: string, setup_token: string) =>
+    request<User>("POST", "/api/auth/setup", { username, password, setup_token }),
+  login: (username: string, password: string) =>
+    request<User>("POST", "/api/auth/login", { username, password }),
+  logout: () => request<void>("POST", "/api/auth/logout"),
+  models: () => request<{ models: ModelInfo[]; default: string | null }>("GET", "/api/models"),
+  chats: () => request<Chat[]>("GET", "/api/chats"),
+  chat: (id: string) => request<ChatDetail>("GET", `/api/chats/${id}`),
+  createChat: (body: { model?: string; preset_id?: string }) =>
+    request<Chat>("POST", "/api/chats", body),
+  patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id">>) =>
+    request<Chat>("PATCH", `/api/chats/${id}`, body),
+  deleteChat: (id: string) => request<void>("DELETE", `/api/chats/${id}`),
+  search: (q: string) => request<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}`),
+  presets: () => request<Preset[]>("GET", "/api/presets"),
+  createPreset: (body: Omit<Preset, "id" | "updated_at">) =>
+    request<Preset>("POST", "/api/presets", body),
+  updatePreset: (id: string, body: Partial<Omit<Preset, "id" | "updated_at">>) =>
+    request<Preset>("PATCH", `/api/presets/${id}`, body),
+  deletePreset: (id: string) => request<void>("DELETE", `/api/presets/${id}`),
+};
+
+export type StreamEvent =
+  | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string } }
+  | { event: "delta"; data: { text: string } }
+  | { event: "done"; data: { message_id: number; cost_usd: number | null; total_cost_usd: number } }
+  | { event: "error"; data: { message: string } };
+
+/** POST a message and parse the text/event-stream reply incrementally. */
+export async function streamMessage(
+  chatId: string,
+  content: string,
+  model: string | undefined,
+  onEvent: (ev: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`/api/chats/${chatId}/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
+    credentials: "same-origin",
+    body: JSON.stringify(model ? { content, model } : { content }),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new ApiError(res.status, await errorText(res));
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const parsed = parseSseBlock(block);
+      if (parsed) onEvent(parsed);
+    }
+  }
+}
+
+export function parseSseBlock(block: string): StreamEvent | null {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  }
+  if (!data.length) return null;
+  try {
+    return { event, data: JSON.parse(data.join("\n")) } as StreamEvent;
+  } catch {
+    return null;
+  }
+}

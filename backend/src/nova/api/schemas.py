@@ -1,0 +1,142 @@
+"""Request/response models. Inputs forbid unknown fields and bound every length."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from nova.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
+
+Username = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$"
+    ),
+]
+ModelId = Annotated[
+    str,
+    StringConstraints(min_length=3, max_length=200, pattern=r"^[a-z0-9_-]+:[A-Za-z0-9._:/@-]+$"),
+]
+ToolName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+ObjId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+
+
+class In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# -- auth -------------------------------------------------------------------------------
+class SetupIn(In):
+    username: Username
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+    setup_token: str = Field(min_length=1, max_length=256)
+
+
+class LoginIn(In):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+
+
+class UserOut(BaseModel):
+    id: str
+    username: str
+    role: str
+
+
+class AuthStatusOut(BaseModel):
+    setup_required: bool
+    user: UserOut | None
+
+
+class CsrfOut(BaseModel):
+    csrf_token: str
+
+
+# -- models -----------------------------------------------------------------------------
+class ModelOut(BaseModel):
+    id: str
+    provider: str
+    label: str
+
+
+class ModelsOut(BaseModel):
+    models: list[ModelOut]
+    default: str | None
+
+
+# -- presets ------------------------------------------------------------------------------
+class PresetIn(In):
+    name: str = Field(min_length=1, max_length=100)
+    system_prompt: str = Field(default="", max_length=20_000)
+    model: ModelId | None = None
+    tools: list[ToolName] = Field(default_factory=list, max_length=50)
+    knowledge: list[ObjId] = Field(default_factory=list, max_length=50)
+
+
+class PresetPatch(In):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    system_prompt: str | None = Field(default=None, max_length=20_000)
+    model: ModelId | None = None
+    tools: list[ToolName] | None = Field(default=None, max_length=50)
+    knowledge: list[ObjId] | None = Field(default=None, max_length=50)
+
+
+class PresetOut(BaseModel):
+    id: str
+    name: str
+    system_prompt: str
+    model: str | None
+    tools: list[str]
+    knowledge: list[str]
+    updated_at: datetime
+
+
+# -- chats --------------------------------------------------------------------------------
+class ChatCreate(In):
+    model: ModelId | None = None
+    preset_id: ObjId | None = None
+
+
+class ChatPatch(In):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    model: ModelId | None = None
+    preset_id: ObjId | None = None
+
+
+class ChatOut(BaseModel):
+    id: str
+    title: str
+    model: str
+    preset_id: str | None
+    total_cost_usd: float
+    created_at: datetime
+    updated_at: datetime
+
+
+class MessageOut(BaseModel):
+    id: int
+    seq: int
+    role: str
+    content: str
+    model: str | None
+    status: str
+    cost_usd: float | None
+    created_at: datetime
+
+
+class ChatDetailOut(ChatOut):
+    messages: list[MessageOut]
+
+
+class SendIn(In):
+    content: str = Field(min_length=1)
+    model: ModelId | None = None
+
+
+class SearchHitOut(BaseModel):
+    conversation_id: str
+    title: str
+    message_id: int | None
+    snippet: str
