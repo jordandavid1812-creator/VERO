@@ -282,7 +282,7 @@ async def test_forget_always_asks_even_in_trusted_mode(app: FastAPI) -> None:
     make_user(app, "forgetter")
     with app.state.db.session() as db:
         user = db.scalars(select(User).where(User.username == "forgetter")).one()
-        user.permission_mode = "trusted"
+        user.preferences = {"tools.permission_mode": "trusted"}
         conv = Conversation(user_id=user.id, model="fake:tools")
         mem = Memory(user_id=user.id, content="Old fact", status="active", source="user")
         db.add_all([conv, mem])

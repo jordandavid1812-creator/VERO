@@ -128,6 +128,34 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   with the chat that paid them. *Tests:* `test_invalid_branch_targets_are_refused`,
   `test_fork_of_temporary_chat_stays_temporary`, `test_export_includes_the_tree`.
 
+- ✅ (M7) **Share links are off by default** ("sharing.links" = off; the owner or the server
+  file turns them on, for members only or for anyone with the link). A link is a 256-bit
+  random secret; only its SHA-256 hash is stored, so the database can't give it back. The
+  shared copy holds the shown branch's user and assistant text and attachment *names* only:
+  no tool steps, sources, memories, file contents or later messages. Temporary chats can't be
+  shared. Links expire (capped by "sharing.max_days"), can be stopped by their owner or the
+  server owner, go when the chat is deleted, and stop working at once if sharing is switched
+  off or narrowed to members (checked on every open, against the sharer's current setting).
+  Unknown, expired, stopped and switched-off links all get the same 404. Opening is limited to
+  60 a minute per address, and every answer carries `X-Robots-Tag: noindex`,
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`; the page adds a robots
+  `noindex` tag. Shared text is rendered with the same Markdown renderer as chats (no raw
+  HTML). *Tests:* `test_sharing_is_off_until_the_owner_turns_it_on`,
+  `test_members_only_share_link`, `test_public_links_expiry_and_turning_sharing_off`,
+  `test_what_a_share_contains`, `test_owner_sees_and_revokes_everyones_links`,
+  `test_deleting_a_chat_removes_its_links`; E2E `share links`.
+- ✅ (M7) **Layered settings can only tighten from above.** A server-file lock beats the
+  owner's, the owner's beats yours; with two limits the stricter one counts. Only the owner
+  changes the workspace layer; the server file is never written by the app. A file that can't
+  be read or has a mistake locks *every* setting at its safe default (fail closed) and the
+  owner sees why. While a person's permission mode is limited or locked below Trusted, their
+  own allow rules are ignored and new ones refused, so a rule can't stand in for Trusted
+  mode. Shortcut keys are checked against a pattern and can't take browser keys (Ctrl+W, …).
+  *Tests:* `test_layers_resolve_with_provenance`, `test_limits_on_ordered_settings`,
+  `test_server_file_rules`, `test_owner_sets_defaults_locks_and_limits`,
+  `test_server_file_is_applied_live_and_fails_closed`,
+  `test_a_mode_limit_switches_off_allow_rules`, `test_value_checks`; E2E `settings`.
+
 ### T4. Secret disclosure
 - ✅ (M4) Memory refuses secrets from everyone, the user included, because memories go into every
   conversation: passwords, PINs, API keys and tokens, private keys, card numbers (Luhn-checked),
@@ -485,9 +513,18 @@ shell tools. Vero disables all of that explicitly:
 - ✅ (M6) `mcp.tool_new`, `mcp.tool_changed`, `mcp.tool_approved`, `mcp.tool_revoked`,
   `skill.created`, `skill.updated`, `skill.deleted`, and `chat.reply_finished` when a stop hook
   asks for it.
-- ⏳ Layered settings changes (M7).
+- ✅ (M7) `settings.changed`, `settings.reset`, `settings.workspace_changed`,
+  `settings.workspace_reset`, `share.created`, `share.revoked`.
 
-## Known gaps (as of M6, after the follow-up fixes)
+## Known gaps (as of M7)
+- A share link is a copy: editing or deleting a message later doesn't change a link already
+  made (deleting the whole chat does remove its links). Anyone who has a public link can pass
+  it on; stopping it is the only way to take it back.
+- The share-link rate limit is kept in memory per API process, like the sign-in limit.
+- The look cookie (`vero_look`) is readable by page scripts because the page sets it; it
+  holds only the three appearance values, and the server accepts only listed values from it.
+- Settings in the browser are re-read when the page loads: a lock the owner sets shows up for
+  others on their next page load or settings change (the server applies it at once).
 - A connection tool's results can't be fully pinned: Vero pins the description, the input
   schema and (if declared) the output format, but the content inside that format can still
   change. It is always treated as untrusted, and the instruction tripwire is a pattern list

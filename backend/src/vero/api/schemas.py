@@ -332,6 +332,8 @@ class ToolSettingsOut(BaseModel):
     tools: list[ToolInfoOut]
     rules: list[RuleOut]
     subagents: list[str]
+    # False while the owner keeps the mode below Trusted: allow rules are then ignored.
+    allow_rules: bool = True
 
 
 class ModeIn(In):
@@ -534,3 +536,100 @@ class HooksOut(BaseModel):
     error: str | None
     loaded: bool
     rules: dict[str, list[dict[str, Any]]]
+
+
+# -- layered settings (M7) ---------------------------------------------------------------------
+class PrefOut(BaseModel):
+    key: str
+    label: str
+    group: str
+    help: str
+    kind: str
+    choices: list[Any]
+    ordered: bool
+    personal: bool
+    low: int
+    high: int
+    default: Any
+    value: Any
+    # default | server | workspace | you
+    source: str
+    locked_by: Literal["server", "workspace"] | None
+    max: Any
+    max_by: Literal["server", "workspace"] | None
+    mine: bool
+
+
+class WorkspacePrefOut(BaseModel):
+    value: Any
+    has_value: bool
+    locked: bool
+    max: Any
+
+
+class ServerPrefsOut(BaseModel):
+    """The owner's view: the server file's state and the workspace layer."""
+
+    path: str
+    error: str | None
+    defaults: dict[str, Any]
+    locked: dict[str, Any]
+    max: dict[str, Any]
+    workspace: dict[str, WorkspacePrefOut]
+
+
+class ShortcutActionOut(BaseModel):
+    action: str
+    label: str
+    default: str
+
+
+class PrefsOut(BaseModel):
+    items: list[PrefOut]
+    shortcut_actions: list[ShortcutActionOut]
+    server: ServerPrefsOut | None
+
+
+class PrefValueIn(In):
+    value: Any = None
+
+
+class WorkspacePrefIn(In):
+    value: Any = None
+    # False: no default from the workspace (lower layers decide).
+    has_value: bool = True
+    locked: bool = False
+    max: Any = None
+
+
+# -- share links (M7) ------------------------------------------------------------------------
+class ShareIn(In):
+    days: int | None = Field(default=None, ge=1, le=365)
+
+
+class ShareOut(BaseModel):
+    id: str
+    conversation_id: str
+    title: str
+    scope: Literal["members", "public"]
+    created_at: datetime
+    expires_at: datetime
+    revoked: bool
+    views: int
+    owner: str | None = None  # username, in the owner's list of all links
+    url: str | None = None  # only right after creation (the secret isn't stored)
+
+
+class SharedMessageOut(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    created_at: datetime | None
+    attachments: list[str] = []
+
+
+class SharedChatOut(BaseModel):
+    title: str
+    shared_by: str
+    created_at: datetime
+    expires_at: datetime
+    messages: list[SharedMessageOut]

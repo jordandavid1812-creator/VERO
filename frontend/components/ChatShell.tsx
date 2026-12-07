@@ -36,6 +36,8 @@ import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
+import ShareDialog from "./ShareDialog";
+import { comboOf, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import Orb from "./Orb";
@@ -62,6 +64,7 @@ import {
   IconPlus,
   IconWand,
   IconSearch,
+  IconShare,
   IconShield,
   IconSliders,
   IconSpark,
@@ -181,6 +184,22 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const prefs = usePrefs();
+  const enterToSend = prefs.get("chat.enter_to_send", true);
+  const preferredModel = prefs.get<string | null>("chat.default_model", null);
+  const stepsOpen = prefs.get<string>("chat.tool_steps", "collapsed") === "expanded";
+  const shortcutsOn = prefs.get("shortcuts.enabled", true);
+  const shortcutKeys = prefs.get<Record<string, string>>("shortcuts.keys", {});
+  const [serverDefault, setServerDefault] = useState("");
+  // New chats start on your chosen model if the server still offers it.
+  const startModel = models.some((m) => m.id === preferredModel) ? preferredModel! : serverDefault;
+  useEffect(() => {
+    // Settings arrive after the models: a new chat starts on the chosen model.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!activeId && startModel) setModel(startModel);
+  }, [startModel, activeId]);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -250,6 +269,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       try {
         const m = await api.models();
         setModels(m.models);
+        setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
         await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills()]);
       } catch (e) {
@@ -315,6 +335,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
 
   function newChat() {
     abortRef.current?.abort();
+    setModel(startModel);
     setActiveId(null);
     setActive(null);
     setMessages([]);
@@ -327,23 +348,37 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setTemporary(false);
   }
 
-  // Keyboard shortcuts. Ctrl/Cmd+Shift+O: new chat. Ctrl/Cmd+K: search chats.
-  // "/" (when not typing): focus the message box.
+  // Keyboard shortcuts, as set in Settings, Keyboard (defaults: Ctrl/Cmd+Shift+O new chat,
+  // Ctrl/Cmd+K search, "/" message box, Ctrl/Cmd+Shift+C copy the last reply,
+  // Ctrl/Cmd+/ this list). A shortcut without Ctrl/Cmd or Alt doesn't fire while typing.
   useEffect(() => {
+    if (!shortcutsOn) return;
     function onKey(e: globalThis.KeyboardEvent) {
-      const mod = e.ctrlKey || e.metaKey;
+      if (e.isComposing) return;
+      const combo = comboOf(e);
+      if (!combo) return;
+      const action = Object.entries(shortcutKeys).find(([, c]) => c === combo)?.[0];
+      if (!action) return;
       const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]");
-      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
-        e.preventDefault();
+      if (typing && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+      if (settingsOpen && action !== "help") return; // the shortcut recorder owns the keys there
+      e.preventDefault();
+      if (action === "new_chat") {
         newChat();
         composerRef.current?.focus();
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
+      } else if (action === "search") {
         setSidebarOpen(true);
         searchRef.current?.focus();
-      } else if (e.key === "/" && !mod && !typing) {
-        e.preventDefault();
+      } else if (action === "focus_composer") {
         composerRef.current?.focus();
+      } else if (action === "copy_last") {
+        const last = [...messages].reverse().find((m) => m.role === "assistant" && m.content);
+        if (last) {
+          void navigator.clipboard?.writeText(last.content);
+          setNotice("Copied Vero's last reply.");
+        }
+      } else if (action === "help") {
+        setHelpOpen((o) => !o);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -717,10 +752,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       abortRef.current?.abort();
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (isSendKey(e)) {
       e.preventDefault();
       void send();
     }
+  }
+
+  // Enter sends, or with "Enter sends" off, Ctrl/Cmd+Enter does (Enter makes a new line).
+  function isSendKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return false;
+    return enterToSend || e.ctrlKey || e.metaKey;
   }
 
   const modelLabel = (id: string | null) => models.find((m) => m.id === id)?.label ?? id ?? "";
@@ -962,6 +1003,18 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               ))}
             </select>
           )}
+          {active && !active.temporary && messages.length > 0 && prefs.get("sharing.links", "off") !== "off" && (
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              disabled={sending}
+              aria-label="Share chat"
+              title="Make a read-only link to this chat"
+              className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white disabled:opacity-40"
+            >
+              <IconShare className="h-5 w-5" />
+            </button>
+          )}
           {active && messages.length >= 4 && (
             <button
               type="button"
@@ -1094,7 +1147,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                           onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
                           onKeyDown={(e) => {
                             if (e.key === "Escape") setEditing(null);
-                            else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            else if (isSendKey(e)) {
                               e.preventDefault();
                               void saveEdit(m, editing.text);
                             }
@@ -1144,7 +1197,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       data-live={m.status === "streaming"}
                     />
                     <div className="min-w-0 flex-1">
-                      <ToolSteps steps={m.tool_steps ?? []} live={m.status === "streaming"} />
+                      <ToolSteps steps={m.tool_steps ?? []} live={m.status === "streaming"} defaultOpen={stepsOpen} />
                       {m.status === "streaming" &&
                         approvals.map((p) => (
                           <ApprovalCard
@@ -1417,7 +1470,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 </button>
               )}
               <span className="flex-1" />
-              <span className="hidden text-[11px] text-zinc-500 md:inline">Enter to send · Shift+Enter for a new line</span>
+              <span className="hidden text-[11px] text-zinc-500 md:inline">
+                {enterToSend
+                  ? "Enter to send · Shift+Enter for a new line"
+                  : `${showCombo("Mod+Enter")} to send · Enter for a new line`}
+              </span>
               {sending ? (
                 <button
                   type="button"
@@ -1433,7 +1490,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   type="submit"
                   aria-label="Send"
                   disabled={!input.trim() || !model || reading || uploading > 0}
-                  title={reading || uploading > 0 ? "Wait until your files are ready" : "Send (Enter)"}
+                  title={
+                    reading || uploading > 0
+                      ? "Wait until your files are ready"
+                      : `Send (${enterToSend ? "Enter" : showCombo("Mod+Enter")})`
+                  }
                   className="vero-primary flex h-10 w-10 items-center justify-center rounded-full"
                 >
                   <IconArrowUp className="h-5 w-5" />
@@ -1511,6 +1572,42 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               </button>
             </div>
             <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">{passage.text}</p>
+          </div>
+        </div>
+      )}
+      {shareOpen && active && (
+        <ShareDialog chatId={active.id} title={active.title} onClose={() => setShareOpen(false)} />
+      )}
+      {helpOpen && (
+        <div className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-label="Keyboard shortcuts">
+          <div className="vero-sheet w-full max-w-sm space-y-3 rounded-t-3xl p-5 sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">Keyboard shortcuts</h2>
+              <button onClick={() => setHelpOpen(false)} aria-label="Close shortcuts" className="rounded-lg px-2 text-zinc-400 hover:bg-white/10 hover:text-white">
+                ✕
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-sm">
+              {(prefs.prefs?.shortcut_actions ?? []).map((a) => (
+                <li key={a.action} className="flex items-center justify-between gap-3">
+                  <span>{a.label}</span>
+                  <kbd className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-xs">
+                    {showCombo(shortcutKeys[a.action] ?? "")}
+                  </kbd>
+                </li>
+              ))}
+              <li className="flex items-center justify-between gap-3">
+                <span>Send the message</span>
+                <kbd className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-xs">
+                  {enterToSend ? "Enter" : showCombo("Mod+Enter")}
+                </kbd>
+              </li>
+              <li className="flex items-center justify-between gap-3">
+                <span>Stop Vero while it answers</span>
+                <kbd className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-xs">Esc</kbd>
+              </li>
+            </ul>
+            <p className="text-xs text-zinc-500">Change them in Settings, Keyboard.</p>
           </div>
         </div>
       )}

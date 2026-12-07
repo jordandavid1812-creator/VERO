@@ -21,6 +21,7 @@ from vero.models import (
     Memory,
     Message,
     Preset,
+    ShareLink,
     Skill,
     User,
 )
@@ -120,6 +121,9 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
         select(Memory).where(Memory.user_id == user.id).order_by(Memory.created_at)
     )
     skills = db.scalars(select(Skill).where(Skill.user_id == user.id).order_by(Skill.name))
+    links = db.scalars(
+        select(ShareLink).where(ShareLink.user_id == user.id).order_by(ShareLink.created_at)
+    )
     audit = db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id))
     return {
         "format": EXPORT_FORMAT,
@@ -131,7 +135,8 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             "role": user.role,
             "created_at": _iso(user.created_at),
             "totp_enabled": totp_enabled(user),
-            "memory_enabled": user.memory_enabled,
+            "memory_enabled": bool((user.preferences or {}).get("memory.enabled", True)),
+            "preferences": dict(user.preferences or {}),
         },
         "presets": [
             {
@@ -217,6 +222,19 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "updated_at": _iso(s.updated_at),
             }
             for s in skills
+        ],
+        # The links' secrets are not stored, so they can't be exported.
+        "share_links": [
+            {
+                "chat_id": link.conversation_id,
+                "title": link.title,
+                "scope": link.scope,
+                "created_at": _iso(link.created_at),
+                "expires_at": _iso(link.expires_at),
+                "revoked": link.revoked_at is not None,
+                "views": link.views,
+            }
+            for link in links
         ],
         "audit_log": [
             {"action": a.action, "detail": a.detail, "created_at": _iso(a.created_at)}

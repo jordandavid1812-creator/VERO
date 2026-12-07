@@ -6,9 +6,9 @@ added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md
 
 > **Status: M1 (core chat), M1.5 (accounts), M2 (agent loop and tools), M3 (knowledge:
 > documents, search, citations, attachments), M4 (long-term memory you approve), M5
-> (long-chat summaries, editing, retries, versions and branches) and M6 (MCP connections
-> you approve, operator hooks, skills).**
-> Layered settings are planned (M7) and **not built yet**.
+> (long-chat summaries, editing, retries, versions and branches), M6 (MCP connections
+> you approve, operator hooks, skills) and M7 (layered settings, appearance, remappable
+> shortcuts, read-only share links).**
 
 ## 5-minute quickstart
 
@@ -102,7 +102,12 @@ vero/
 | Extensibility | MCP connections (local programs or remote servers) set up by the operator; each tool is off until the owner approves it, and off again if the server changes it | ✅ M6 |
 | Extensibility | Operator hooks (`hooks.json`): refuse or pause tool calls, remove text from tool output, refuse messages, record finished replies. Stricter only | ✅ M6 |
 | Extensibility | Skills: saved instruction sets; type `/name` or let Vero read one when it fits. The operator can share skills with everyone | ✅ M6 |
-| Settings | Layered settings with provenance in the UI | ⏳ M7 |
+| Settings | Layered settings: default → server file → owner's workspace → you. Every setting shows where its value comes from | ✅ M7 |
+| Settings | The owner can set defaults for everyone, lock a setting, or cap how far it goes (e.g. permission mode "Ask" at most) | ✅ M7 |
+| UI | Accent colour (4), text size (4 steps), motion (follow device / reduced / full), drawn right on first load | ✅ M7 |
+| UI | Every shortcut can be changed or switched off; Ctrl/Cmd+/ lists them; Ctrl/Cmd+Shift+C copies the last reply | ✅ M7 |
+| Chat | Enter-to-send or Ctrl/Cmd+Enter, model for new chats, tool steps open or folded | ✅ M7 |
+| Sharing | Read-only share links: **off by default**, members-only or public, expire, revocable, never indexed | ✅ M7 |
 
 ## Configuration
 
@@ -139,6 +144,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_HOOKS_CONFIG` | `<data>/hooks.json` | Operator hooks file (see below) |
 | `VERO_ENABLE_SKILLS` | `true` | Skills (each user's own, plus the operator's) |
 | `VERO_SKILLS_DIR` | `<data>/skills` | Operator skills: `<dir>/<name>/SKILL.md` |
+| `VERO_SETTINGS_FILE` | `<data>/settings.json` | Server layer of the layered settings (see below) |
 | `VERO_USER_STORAGE_QUOTA_BYTES` | `1000000000` | Upload storage per user |
 | `VERO_PARSE_TIMEOUT_SECONDS` | `60` | Files are read in a separate process that is killed after this |
 | `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |
@@ -251,6 +257,44 @@ Use three headings: Done, Next, Blocked. One line per point.
 ```
 
 Each user can switch a shared skill off for themselves with its **On** box in Skills.
+
+### Layered settings and share links
+
+Each setting is decided in layers; the first one that says something wins, in this order:
+
+1. **The server file** (`settings.json`, read-only in the app; picked up within seconds).
+   Its `locked` values apply to everyone, the owner included.
+2. **The owner's workspace layer** (Settings → **Settings for everyone**): a lock, or a
+   limit on how far a setting goes.
+3. **Your own choice** (Settings → Appearance and chat, Keyboard, Tools, Memory).
+4. The owner's or the server's **default**, then Vero's built-in default.
+
+A limit can't be loosened by a lower layer: with two limits, the stricter one counts.
+Each setting in the app is labelled **Default**, **Server**, **Workspace**, **Yours** or
+**Locked by the owner / the server**.
+
+```json
+{
+  "defaults": { "appearance.accent": "ocean" },
+  "locked": { "memory.enabled": true },
+  "max": { "tools.permission_mode": "ask", "sharing.links": "members" }
+}
+```
+
+Keys: `appearance.accent`, `appearance.text_size`, `appearance.motion`,
+`chat.enter_to_send`, `chat.default_model`, `chat.tool_steps`, `tools.permission_mode`,
+`memory.enabled`, `shortcuts.enabled`, `shortcuts.keys`, `sharing.links`,
+`sharing.max_days`. **If the file can't be read or has a mistake, every setting is locked
+at its safe default** and the owner sees the error in Settings, until the file is fixed.
+While someone's permission mode is limited or locked below Trusted, their own "allow"
+rules are switched off (an "allow all tools" rule would be Trusted mode by another name).
+
+**Share links** are off until the owner sets "Share links" to *People with an account
+here* or *Anyone with the link*. A link holds a copy of the chat as it was when shared:
+no tool steps, sources, memories or file contents, and no later messages. Only a hash of
+the link is stored, so it can't be shown again. Links expire (at most `sharing.max_days`),
+can be stopped by their owner or the server owner, and stop working at once if sharing is
+turned off or narrowed. Shared pages are sent with `noindex` and `no-referrer`.
 
 ### Tools and permissions
 

@@ -149,6 +149,8 @@ class Settings(BaseSettings):
     # UI can review and approve, never add. Defaults: <data dir>/mcp.json, hooks.json.
     mcp_config: Path | None = None
     hooks_config: Path | None = None
+    # Operator's layered settings: defaults, locks and limits (default <data>/settings.json).
+    settings_file: Path | None = None
     mcp_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     # Skills: saved instruction sets. Users make their own in the app; the operator can
     # share more as <skills dir>/<name>/SKILL.md (default <data dir>/skills).
@@ -218,6 +220,10 @@ class Settings(BaseSettings):
     @property
     def hooks_config_path(self) -> Path:
         return (self.hooks_config or self.data_dir / "hooks.json").resolve()
+
+    @property
+    def settings_file_path(self) -> Path:
+        return (self.settings_file or self.data_dir / "settings.json").resolve()
 
     @property
     def skills_path(self) -> Path:

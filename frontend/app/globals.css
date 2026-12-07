@@ -15,9 +15,42 @@
   --accent-1: #3b82f6; /* blue */
   --accent-2: #7c3aed; /* violet */
   --accent-3: #22d3ee; /* cyan, used sparingly */
+  --accent-1-rgb: 59 130 246;
+  --accent-2-rgb: 124 58 237;
   --surface: rgb(255 255 255 / 0.04);
   --surface-strong: rgb(14 17 36 / 0.92);
   --hairline: rgb(255 255 255 / 0.09);
+}
+
+/* Accent colour (Settings, Appearance). Each pair keeps white text readable on buttons. */
+html[data-accent="ocean"] {
+  --accent-1: #2563eb;
+  --accent-2: #0891b2;
+  --accent-1-rgb: 37 99 235;
+  --accent-2-rgb: 8 145 178;
+}
+html[data-accent="dusk"] {
+  --accent-1: #db2777;
+  --accent-2: #7c3aed;
+  --accent-1-rgb: 219 39 119;
+  --accent-2-rgb: 124 58 237;
+}
+html[data-accent="ember"] {
+  --accent-1: #ea580c;
+  --accent-2: #be185d;
+  --accent-1-rgb: 234 88 12;
+  --accent-2-rgb: 190 24 93;
+}
+
+/* Text size: everything is sized in rem, so the root size scales the whole app. */
+html[data-text="small"] {
+  font-size: 93.75%;
+}
+html[data-text="large"] {
+  font-size: 112.5%;
+}
+html[data-text="larger"] {
+  font-size: 125%;
 }
 
 /* Neutral greys are re-tinted towards navy so every panel matches without edits. */
@@ -56,14 +89,14 @@ body {
   background-color: var(--background);
   /* Soft light from three corners, as if the orb lit the room. */
   background-image:
-    radial-gradient(60rem 40rem at 12% -10%, rgb(124 58 237 / 0.16), transparent 60%),
-    radial-gradient(50rem 36rem at 100% 0%, rgb(59 130 246 / 0.14), transparent 60%),
+    radial-gradient(60rem 40rem at 12% -10%, rgb(var(--accent-2-rgb) / 0.16), transparent 60%),
+    radial-gradient(50rem 36rem at 100% 0%, rgb(var(--accent-1-rgb) / 0.14), transparent 60%),
     radial-gradient(70rem 30rem at 50% 115%, rgb(34 211 238 / 0.12), transparent 65%);
   background-attachment: fixed;
 }
 
 ::selection {
-  background: rgb(124 58 237 / 0.45);
+  background: rgb(var(--accent-2-rgb) / 0.45);
 }
 
 * {
@@ -90,7 +123,7 @@ body {
   border: 1px solid var(--hairline);
   box-shadow:
     0 30px 80px -20px rgb(0 0 0 / 0.7),
-    0 0 0 1px rgb(124 58 237 / 0.08),
+    0 0 0 1px rgb(var(--accent-2-rgb) / 0.08),
     inset 0 1px 0 rgb(255 255 255 / 0.06);
   backdrop-filter: blur(24px);
 }
@@ -124,7 +157,7 @@ body {
 }
 .vero-primary:hover:not(:disabled) {
   filter: brightness(1.1);
-  box-shadow: 0 8px 30px -6px rgb(124 58 237 / 0.8);
+  box-shadow: 0 8px 30px -6px rgb(var(--accent-2-rgb) / 0.8);
 }
 .vero-primary:active:not(:disabled) {
   transform: scale(0.96);
@@ -149,7 +182,7 @@ body {
 .vero-composer:focus-within {
   border-color: rgb(139 92 246 / 0.55);
   box-shadow:
-    0 0 0 4px rgb(124 58 237 / 0.12),
+    0 0 0 4px rgb(var(--accent-2-rgb) / 0.12),
     0 20px 60px -20px rgb(79 70 229 / 0.45),
     inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
@@ -182,13 +215,13 @@ body {
 }
 .vero-chip[aria-pressed="true"] {
   border-color: rgb(167 139 250 / 0.7);
-  background: rgb(124 58 237 / 0.22);
+  background: rgb(var(--accent-2-rgb) / 0.22);
   color: #ede9fe;
 }
 
 /* Message bubbles. */
 .bubble-user {
-  background-image: linear-gradient(135deg, rgb(59 130 246 / 0.9), rgb(124 58 237 / 0.9));
+  background-image: linear-gradient(135deg, rgb(var(--accent-1-rgb) / 0.9), rgb(var(--accent-2-rgb) / 0.9));
   box-shadow: 0 10px 30px -14px rgb(99 102 241 / 0.8);
 }
 .bubble-vero {
@@ -208,7 +241,7 @@ body {
     radial-gradient(circle at 70% 75%, rgb(34 211 238 / 0.55), transparent 45%),
     radial-gradient(circle at 40% 40%, #8b5cf6, #3b2a9e 45%, #0b1440 80%);
   box-shadow:
-    0 0 14px rgb(124 58 237 / 0.55),
+    0 0 14px rgb(var(--accent-2-rgb) / 0.55),
     inset -3px -4px 8px rgb(0 0 0 / 0.45);
 }
 .orb-mini[data-live="true"] {
@@ -277,13 +310,13 @@ body {
   100% {
     transform: scale(1);
     box-shadow:
-      0 0 12px rgb(124 58 237 / 0.5),
+      0 0 12px rgb(var(--accent-2-rgb) / 0.5),
       inset -3px -4px 8px rgb(0 0 0 / 0.45);
   }
   50% {
     transform: scale(1.08);
     box-shadow:
-      0 0 22px rgb(59 130 246 / 0.75),
+      0 0 22px rgb(var(--accent-1-rgb) / 0.75),
       inset -3px -4px 8px rgb(0 0 0 / 0.45);
   }
 }
@@ -304,18 +337,30 @@ body {
   }
 }
 
+/* Motion: off when you ask for it, or when the device asks and you haven't chosen "full". */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html:not([data-motion="full"]) *,
+  html:not([data-motion="full"]) *::before,
+  html:not([data-motion="full"]) *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
-  .shimmer {
+  html:not([data-motion="full"]) .shimmer {
     color: #b3bbdd;
     background: none;
   }
+}
+html[data-motion="reduce"] *,
+html[data-motion="reduce"] *::before,
+html[data-motion="reduce"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+html[data-motion="reduce"] .shimmer {
+  color: #b3bbdd;
+  background: none;
 }
 
 /* ---------- Rendered assistant markdown (no typography plugin needed) ---------- */
@@ -365,14 +410,14 @@ body {
   color: #f4f6ff;
 }
 .md blockquote {
-  border-left: 3px solid #7c3aed;
+  border-left: 3px solid var(--accent-2);
   padding-left: 0.9em;
   color: #b3bbdd;
 }
 .md :not(pre) > code {
   font-family: var(--font-mono);
   font-size: 0.9em;
-  background: rgb(124 58 237 / 0.18);
+  background: rgb(var(--accent-2-rgb) / 0.18);
   border-radius: 5px;
   padding: 0.1em 0.35em;
 }

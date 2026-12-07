@@ -45,12 +45,14 @@ class User(Base):
     totp_pending_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
     recovery_codes: Mapped[list[str]] = mapped_column(JSON, default=list)
-    # Tool permission mode: read_only | ask | trusted (see agent/permissions.py).
+    # No longer read since M7: these moved into `preferences` (tools.permission_mode and
+    # memory.enabled). Kept so the table isn't rebuilt (that would drop its triggers).
     permission_mode: Mapped[str] = mapped_column(String(16), default="ask")
-    # Long-term memory on/off (M4). Off: memories are neither used nor proposed.
     memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # Names of skills shared by the server operator that this user switched off.
     disabled_skills: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # The person's own layer of settings (M7): only keys they chose themselves.
+    preferences: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class AuthSession(Base):
@@ -386,3 +388,42 @@ class McpCredential(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class WorkspaceSetting(Base):
+    """The owner's layer of settings (M7): a default for everyone, optionally locked, and
+    for ordered settings the loosest value anyone may choose."""
+
+    __tablename__ = "workspace_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    has_value: Mapped[bool] = mapped_column(Boolean, default=False)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    max_value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ShareLink(Base):
+    """A read-only link to a chat (M7). It shows a copy of the messages taken when the
+    link was made; only a hash of the link's secret is stored."""
+
+    __tablename__ = "share_links"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200))
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # Who may open it: "members" (signed in here) or "public" (anyone with the link).
+    scope: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    views: Mapped[int] = mapped_column(Integer, default=0)

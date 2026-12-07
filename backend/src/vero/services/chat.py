@@ -59,6 +59,7 @@ from vero.services.compaction import (
     transcript,
 )
 from vero.services.memory import get_memory, list_memories, memory_block
+from vero.services.prefs import Prefs
 from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
 
 # parent_id value for "continue the branch being shown" (message ids are positive).
@@ -191,8 +192,13 @@ class ChatService:
         hooks: HookRegistry | None = None,
         knowledge: Any = None,
         mcp: Any = None,
+        prefs: Prefs | None = None,
     ) -> None:
         self.db = db
+        # Layered settings (M7): permission mode, memory switch, ...
+        self.prefs = prefs or Prefs(
+            settings.settings_file_path, lambda: [m.id for m in registry.models()]
+        )
         # McpManager (or None): tools from the operator's MCP connections.
         self.mcp = mcp
         # KnowledgeService (typed loosely: it imports from this package).
@@ -352,7 +358,7 @@ class ChatService:
             # Temporary chats neither use nor suggest memories.
             memory_on = (
                 self.settings.enable_memory
-                and bool(user and user.memory_enabled)
+                and bool(user and self.prefs.value(db, user, "memory.enabled"))
                 and not conv.temporary
             )
             skills = usable_skills(db, user_id, self.settings)
@@ -567,11 +573,15 @@ class ChatService:
         if not tools and not agent_defs:
             return None
         mode: Mode = "ask"
-        if user is not None and user.permission_mode in MODES:
-            mode = user.permission_mode
+        chosen = self.prefs.value(db, user, "tools.permission_mode") if user else "ask"
+        if chosen in MODES:
+            mode = chosen
+        allow_ok = self.prefs.allow_rules_ok(db, user)
         rules = [
             Rule(effect=r.effect, tool=r.tool, domain=r.domain)  # type: ignore[arg-type]
             for r in db.scalars(select(PermissionRule).where(PermissionRule.user_id == user_id))
+            # A limit on the mode also switches off the person's own allow rules.
+            if r.effect != "allow" or allow_ok
         ]
         ctx = ToolContext(
             user_id=user_id,

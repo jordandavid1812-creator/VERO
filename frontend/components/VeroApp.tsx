@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ensureCsrf, type AuthStatus, type User } from "@/lib/api";
 import AuthForm from "./AuthForm";
 import ChatShell from "./ChatShell";
+import { PrefsProvider } from "@/lib/prefs";
 
 export default function VeroApp() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
@@ -66,13 +67,15 @@ export default function VeroApp() {
     );
   }
   return (
-    <ChatShell
-      user={status.user}
-      onLogout={async () => {
-        await api.logout().catch(() => undefined);
-        await refresh();
-      }}
-      onAccountDeleted={() => void refresh()}
-    />
+    <PrefsProvider key={status.user.id}>
+      <ChatShell
+        user={status.user}
+        onLogout={async () => {
+          await api.logout().catch(() => undefined);
+          await refresh();
+        }}
+        onAccountDeleted={() => void refresh()}
+      />
+    </PrefsProvider>
   );
 }

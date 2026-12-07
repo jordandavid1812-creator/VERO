@@ -193,6 +193,59 @@ export type HooksStatus = {
   rules: Record<string, Record<string, unknown>[]>;
 };
 export type PermissionMode = "read_only" | "ask" | "trusted";
+
+// -- layered settings (M7) --------------------------------------------------------------
+export type PrefSource = "default" | "server" | "workspace" | "you";
+export type PrefItem = {
+  key: string;
+  label: string;
+  group: string;
+  help: string;
+  kind: "choice" | "bool" | "int" | "model" | "shortcuts";
+  choices: (string | number)[];
+  ordered: boolean;
+  personal: boolean;
+  low: number;
+  high: number;
+  default: unknown;
+  value: unknown;
+  source: PrefSource;
+  locked_by: "server" | "workspace" | null;
+  max: unknown;
+  max_by: "server" | "workspace" | null;
+  mine: boolean;
+};
+export type WorkspacePref = { value: unknown; has_value: boolean; locked: boolean; max: unknown };
+export type ServerPrefs = {
+  path: string;
+  error: string | null;
+  defaults: Record<string, unknown>;
+  locked: Record<string, unknown>;
+  max: Record<string, unknown>;
+  workspace: Record<string, WorkspacePref>;
+};
+export type ShortcutAction = { action: string; label: string; default: string };
+export type Prefs = { items: PrefItem[]; shortcut_actions: ShortcutAction[]; server: ServerPrefs | null };
+
+export type ShareLink = {
+  id: string;
+  conversation_id: string;
+  title: string;
+  scope: "members" | "public";
+  created_at: string;
+  expires_at: string;
+  revoked: boolean;
+  views: number;
+  owner: string | null;
+  url: string | null;
+};
+export type SharedChat = {
+  title: string;
+  shared_by: string;
+  created_at: string;
+  expires_at: string;
+  messages: { role: "user" | "assistant"; content: string; created_at: string | null; attachments: string[] }[];
+};
 export type ToolInfo = { name: string; description: string; risk: "safe" | "web" | "write" | "exec" };
 export type PermissionRule = {
   id: string;
@@ -206,6 +259,8 @@ export type ToolSettings = {
   tools: ToolInfo[];
   rules: PermissionRule[];
   subagents: string[];
+  /** False while the owner keeps the mode below Trusted: allow rules are then ignored. */
+  allow_rules: boolean;
 };
 export type ChatDetail = Chat & {
   messages: Message[];
@@ -376,6 +431,19 @@ export const api = {
   signOutMcp: (server: string) => request<void>("POST", `/api/mcp/${encodeURIComponent(server)}/sign-out`),
   toggleSharedSkill: (name: string, enabled: boolean) =>
     request<Skill>("PUT", `/api/skills/shared/${encodeURIComponent(name)}`, { enabled }),
+  prefs: () => request<Prefs>("GET", "/api/settings"),
+  setPref: (key: string, value: unknown) =>
+    request<Prefs>("PUT", `/api/settings/${encodeURIComponent(key)}`, { value }),
+  resetPref: (key: string) => request<Prefs>("DELETE", `/api/settings/${encodeURIComponent(key)}`),
+  setWorkspacePref: (key: string, body: Partial<WorkspacePref>) =>
+    request<Prefs>("PUT", `/api/settings/workspace/${encodeURIComponent(key)}`, body),
+  resetWorkspacePref: (key: string) =>
+    request<Prefs>("DELETE", `/api/settings/workspace/${encodeURIComponent(key)}`),
+  createShare: (chatId: string, days?: number) =>
+    request<ShareLink>("POST", `/api/chats/${chatId}/shares`, days ? { days } : {}),
+  shares: (all = false) => request<ShareLink[]>("GET", `/api/shares${all ? "?all=true" : ""}`),
+  revokeShare: (id: string) => request<void>("DELETE", `/api/shares/${id}`),
+  openShare: (token: string) => request<SharedChat>("GET", `/api/share/${encodeURIComponent(token)}`),
   decideApproval: (chatId: string, approvalId: string, decision: "allow" | "deny", remember = false) =>
     request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };

@@ -16,6 +16,8 @@ import {
 } from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
 import { Connections, Hooks } from "./ConnectionsSettings";
+import { Preferences, Provenance, ShareLinks, Shortcuts, Workspace } from "./PreferencesSettings";
+import { usePrefs } from "@/lib/prefs";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -397,6 +399,11 @@ const RISK: Record<string, string> = {
 };
 
 function ToolsAndPermissions() {
+  const prefs = usePrefs();
+  const modePref = prefs.item("tools.permission_mode");
+  const modeAllowed = (id: PermissionMode) =>
+    !modePref?.locked_by &&
+    (modePref?.max == null || MODES.findIndex((m) => m.id === id) <= MODES.findIndex((m) => m.id === modePref.max));
   const [data, setData] = useState<ToolSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [effect, setEffect] = useState<PermissionRule["effect"]>("allow");
@@ -429,6 +436,7 @@ function ToolsAndPermissions() {
     <div className="space-y-4">
       <fieldset className="space-y-2">
         <legend className="mb-1 text-sm text-zinc-500">When Vero wants to use a tool</legend>
+        {modePref && <Provenance item={modePref} />}
         {MODES.map((m) => (
           <label key={m.id} className="flex cursor-pointer gap-2 text-sm">
             <input
@@ -436,7 +444,8 @@ function ToolsAndPermissions() {
               name="permission-mode"
               value={m.id}
               checked={data.mode === m.id}
-              onChange={() => void run(() => api.setMode(m.id))}
+              disabled={!modeAllowed(m.id)}
+              onChange={() => void run(() => api.setMode(m.id).then(prefs.reload))}
               className="mt-1"
             />
             <span>
@@ -452,6 +461,12 @@ function ToolsAndPermissions() {
         <p className="mb-2 text-xs text-zinc-500">
           Rules override the mode. A deny rule always wins. &ldquo;Always allow&rdquo; on an approval adds a rule here.
         </p>
+        {!data.allow_rules && (
+          <p className="mb-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1.5 text-xs text-amber-200">
+            The owner limits what Vero may do without asking, so allow rules are switched off. Ask and deny rules
+            still work.
+          </p>
+        )}
         {data.rules.length === 0 ? (
           <p className="text-sm text-zinc-500">No rules yet.</p>
         ) : (
@@ -468,6 +483,7 @@ function ToolsAndPermissions() {
                   }`}
                 >
                   {r.effect}
+                  {r.effect === "allow" && !data.allow_rules ? " (off)" : ""}
                 </span>
                 <span className="min-w-0 flex-1 truncate">
                   {r.tool === "*" ? "all tools" : toolLabel(r.tool)}
@@ -482,7 +498,9 @@ function ToolsAndPermissions() {
         )}
         <form onSubmit={addRule} className="mt-2 flex flex-wrap gap-2" aria-label="Add rule">
           <select aria-label="Effect" value={effect} onChange={(e) => setEffect(e.target.value as PermissionRule["effect"])} className={`${field} w-auto`}>
-            <option value="allow">Allow</option>
+            <option value="allow" disabled={!data.allow_rules}>
+              Allow
+            </option>
             <option value="ask">Ask</option>
             <option value="deny">Deny</option>
           </select>
@@ -561,8 +579,17 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             <Section title="Two-factor authentication">
               <TwoFactor account={account} reload={reload} />
             </Section>
+            <Section title="Appearance and chat">
+              <Preferences />
+            </Section>
+            <Section title="Keyboard">
+              <Shortcuts />
+            </Section>
             <Section title="Tools and permissions">
               <ToolsAndPermissions />
+            </Section>
+            <Section title="Shared chats">
+              <ShareLinks />
             </Section>
             <Section title="Your data">
               <YourData account={account} onDeleted={onAccountDeleted} />
@@ -574,6 +601,9 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             )}
             {account.role === "owner" && (
               <>
+                <Section title="Settings for everyone">
+                  <Workspace />
+                </Section>
                 <Section title="Connections">
                   <Connections />
                 </Section>

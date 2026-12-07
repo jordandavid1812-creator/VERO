@@ -24,6 +24,8 @@ from vero.api import (
     memory,
     models_api,
     presets,
+    settings_api,
+    shares,
     tools_api,
 )
 from vero.config import Settings, get_settings
@@ -148,6 +150,7 @@ def create_app(
     app.state.chat = ChatService(
         db, registry, settings, hooks=hooks, knowledge=app.state.knowledge, mcp=app.state.mcp
     )
+    app.state.prefs = app.state.chat.prefs
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -168,6 +171,8 @@ def create_app(
     app.include_router(knowledge.router)
     app.include_router(memory.router)
     app.include_router(extensions.router)
+    app.include_router(settings_api.router)
+    app.include_router(shares.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

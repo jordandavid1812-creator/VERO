@@ -27,6 +27,7 @@ from vero.api.schemas import (
 from vero.models import PermissionRule, User
 from vero.services.audit import audit
 from vero.services.chat import ConversationNotFoundError, get_owned_conversation
+from vero.services.prefs import PrefError
 
 router = APIRouter(prefix="/api", tags=["tools"])
 MAX_RULES = 200
@@ -51,28 +52,41 @@ def tool_settings(
     )
     subs = [s.name for s, _ in subagents_for(set(tools))] if settings.enable_subagents else []
     return ToolSettingsOut(
-        mode=user.permission_mode,
+        mode=request.app.state.prefs.value(db, user, "tools.permission_mode"),
         tools=[
             ToolInfoOut(name=t.name, description=t.description, risk=t.risk) for t in tools.values()
         ],
         rules=[_rule_out(r) for r in rules],
         subagents=subs,
+        allow_rules=request.app.state.prefs.allow_rules_ok(db, user),
     )
 
 
 @router.put("/tools/mode", status_code=204)
 def set_mode(
-    body: ModeIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    body: ModeIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> None:
-    if user.permission_mode != body.mode:
-        audit(db, user.id, "settings.permission_mode", old=user.permission_mode, new=body.mode)
-        user.permission_mode = body.mode
-        db.commit()
+    """Kept for the permission card; the same as PUT /api/settings/tools.permission_mode."""
+    try:
+        request.app.state.prefs.set_mine(db, user, "tools.permission_mode", body.mode)
+    except PrefError as exc:
+        raise HTTPException(403 if "locked" in str(exc) else 400, str(exc)) from None
+    db.commit()
+
+
+ALLOW_RULES_OFF = (
+    "The owner limits what Vero may do without asking, so allow rules are switched off."
+)
 
 
 def _add_rule(
-    db: Session, user: User, effect: str, tool: str, domain: str | None
+    request: Request, db: Session, user: User, effect: str, tool: str, domain: str | None
 ) -> PermissionRule:
+    if effect == "allow" and not request.app.state.prefs.allow_rules_ok(db, user):
+        raise HTTPException(403, ALLOW_RULES_OFF)
     existing = db.scalar(
         select(PermissionRule).where(
             PermissionRule.user_id == user.id,
@@ -97,9 +111,12 @@ def _add_rule(
 
 @router.post("/tools/rules", response_model=RuleOut, status_code=201)
 def add_rule(
-    body: RuleIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    body: RuleIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> RuleOut:
-    rule = _add_rule(db, user, body.effect, body.tool, body.domain)
+    rule = _add_rule(request, db, user, body.effect, body.tool, body.domain)
     db.commit()
     return _rule_out(rule)
 
@@ -141,7 +158,7 @@ def decide(
             # Commands and file writes are approved one call at a time, never standing.
             raise HTTPException(400, "This kind of tool can only be allowed once")
         domain = url_host(pending.args) if pending.tool == "web_fetch" else None
-        _add_rule(db, user, "allow", pending.tool, domain)
+        _add_rule(request, db, user, "allow", pending.tool, domain)
         db.commit()
     if not broker.resolve(user.id, cid, aid, body.decision):
         raise HTTPException(409, "This approval was already decided")

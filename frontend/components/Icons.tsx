@@ -178,3 +178,11 @@ export const IconChevron = ({ className = "h-3.5 w-3.5", left = false }: P & { l
     <path d={left ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} />
   </Svg>
 );
+export const IconShare = (p: P) => (
+  <Svg {...p}>
+    <circle cx="18" cy="5" r="2.5" />
+    <circle cx="6" cy="12" r="2.5" />
+    <circle cx="18" cy="19" r="2.5" />
+    <path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4" />
+  </Svg>
+);

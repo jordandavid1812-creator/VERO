@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { prefersStill } from "@/lib/prefs";
 
 /**
  * Vero's orb: a sphere of glowing particles with drifting ribbons of light, drawn on a
  * canvas. It breathes slowly when idle and stirs faster while Vero is working.
  * Decorative only (aria-hidden); it draws a single still frame when the reader prefers
- * reduced motion, and stops drawing while it is off screen.
+ * reduced motion (their Vero setting, else their device's), and stops drawing while it
+ * is off screen.
  */
 export type OrbState = "idle" | "thinking";
 
@@ -58,6 +60,13 @@ export default function Orb({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<OrbState>(state);
+  // Redrawn from scratch when the motion setting changes.
+  const [motionKey, setMotionKey] = useState(0);
+  useEffect(() => {
+    const bump = () => setMotionKey((k) => k + 1);
+    window.addEventListener("vero-motion", bump);
+    return () => window.removeEventListener("vero-motion", bump);
+  }, []);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
@@ -71,7 +80,7 @@ export default function Orb({
       const e1 = norm(cross(n, Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
       return { n, e1, e2: cross(n, e1) };
     });
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce = prefersStill();
     let raf = 0;
     let visible = true;
     let w = 0;
@@ -215,7 +224,7 @@ export default function Orb({
       ro.disconnect();
       io.disconnect();
     };
-  }, []);
+  }, [motionKey]);
 
   return <canvas ref={canvasRef} aria-hidden="true" className={className} data-testid="orb" data-state={state} />;
 }

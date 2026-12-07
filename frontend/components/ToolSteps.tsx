@@ -118,8 +118,17 @@ function Step({ step, all }: { step: ToolStep; all: ToolStep[] }) {
   );
 }
 
-export default function ToolSteps({ steps, live = false }: { steps: ToolStep[]; live?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
+export default function ToolSteps({
+  steps,
+  live = false,
+  defaultOpen = false,
+}: {
+  steps: ToolStep[];
+  live?: boolean;
+  defaultOpen?: boolean;
+}) {
+  // "Tool steps: Open" in Settings starts long runs unfolded.
+  const [expanded, setExpanded] = useState(defaultOpen);
   if (!steps.length) return null;
   const ids = new Set(steps.map((s) => s.id));
   const roots = steps.filter((s) => !s.parent || !ids.has(s.parent));

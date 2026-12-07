@@ -20,7 +20,6 @@ from vero.api.schemas import (
 )
 from vero.config import Settings
 from vero.models import Memory, User
-from vero.services.audit import audit
 from vero.services.memory import (
     MemoryLimit,
     MemoryRejected,
@@ -32,6 +31,7 @@ from vero.services.memory import (
     get_memory,
     list_memories,
 )
+from vero.services.prefs import PrefError
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
@@ -63,7 +63,7 @@ def memories(
     s = _settings(request)
     return MemoryListOut(
         available=s.enable_memory,
-        enabled=user.memory_enabled,
+        enabled=request.app.state.prefs.value(db, user, "memory.enabled"),
         max_items=s.memory_max_items,
         items=[_out(m) for m in list_memories(db, user.id)],
     )
@@ -71,12 +71,17 @@ def memories(
 
 @router.put("/settings", status_code=204)
 def set_enabled(
-    body: MemorySettingsIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    body: MemorySettingsIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> None:
-    if user.memory_enabled != body.enabled:
-        user.memory_enabled = body.enabled
-        audit(db, user.id, "settings.memory", enabled=body.enabled)
-        db.commit()
+    """Kept for the memory panel; the same as PUT /api/settings/memory.enabled."""
+    try:
+        request.app.state.prefs.set_mine(db, user, "memory.enabled", body.enabled)
+    except PrefError as exc:
+        raise HTTPException(403 if "locked" in str(exc) else 400, str(exc)) from None
+    db.commit()
 
 
 @router.post("", response_model=MemoryOut, status_code=201)
