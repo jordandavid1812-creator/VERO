@@ -138,16 +138,26 @@ async def _run(ctx: ToolContext, a: ShellArgs) -> str:
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), ctx.settings.shell_timeout_seconds)
     except TimeoutError:
-        await _remove(name)
-        # Removing the container usually ends the client too.
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        await proc.wait()
+        await _stop(proc, name)
         raise ToolError(f"Timed out after {ctx.settings.shell_timeout_seconds}s") from None
+    except asyncio.CancelledError:
+        # The person pressed Stop (or left): the command must stop too, not only the
+        # client. Shielded, so a second cancel can't leave the container running.
+        await asyncio.shield(_stop(proc, name))
+        raise
     text = out.decode("utf-8", errors="replace")
     if len(text) > MAX_OUTPUT:
         text = text[:MAX_OUTPUT] + "\n[truncated]"
     return f"exit code {proc.returncode}\n{text}"
+
+
+async def _stop(proc: asyncio.subprocess.Process, name: str) -> None:
+    """End a run early: the container first, then the docker client."""
+    await _remove(name)
+    # Removing the container usually ends the client too.
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+    await proc.wait()
 
 
 async def _remove(name: str) -> None:
