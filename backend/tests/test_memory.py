@@ -323,7 +323,7 @@ async def test_forget_always_asks_even_in_trusted_mode(app: FastAPI) -> None:
 def test_export_includes_memories_and_delete_removes_them(owner: TestClient, app: FastAPI) -> None:
     owner.post("/api/memory", json={"content": "Birthday is in May"})
     exp = owner.post("/api/account/export").json()
-    assert exp["version"] == 3
+    assert exp["version"] == 4
     assert exp["memories"][0]["content"] == "Birthday is in May"
     assert exp["user"]["memory_enabled"] is True
 

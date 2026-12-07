@@ -12,22 +12,31 @@ from sqlalchemy.orm import Session
 
 from vero.api.deps import current_user, get_db
 from vero.api.schemas import (
+    BranchIn,
     ChatCreate,
     ChatDetailOut,
     ChatOut,
     ChatPatch,
+    CompactOut,
+    ForkIn,
     MessageOut,
+    RetryIn,
     SearchHitOut,
     SendIn,
 )
 from vero.models import Conversation, Message, Preset, User, utcnow
 from vero.providers.registry import UnknownModelError
+from vero.services.branches import path_to, sibling_ids
 from vero.services.chat import (
+    CURRENT_BRANCH,
     AttachmentError,
+    BranchError,
+    CompactionError,
     ConversationBusyError,
     ConversationNotFoundError,
     get_owned_conversation,
 )
+from vero.services.compaction import summary_info
 from vero.services.search import search_chats
 from vero.services.temporary import erase_conversation
 
@@ -45,6 +54,7 @@ def _chat_out(c: Conversation) -> ChatOut:
         updated_at=c.updated_at,
         temporary=bool(c.temporary),
         expires_at=c.expires_at,
+        forked_from=c.forked_from,
     )
 
 
@@ -115,17 +125,35 @@ def get_chat(
     cid: str, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> ChatDetailOut:
     conv = _owned(db, user, cid)
-    msgs = db.scalars(
-        select(Message)
-        .where(Message.conversation_id == conv.id, Message.user_id == user.id)
-        .order_by(Message.seq)
+    msgs = list(
+        db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conv.id, Message.user_id == user.id)
+            .order_by(Message.seq)
+        )
     )
+    path = path_to(msgs, conv.leaf_id)
+    versions = sibling_ids(msgs, path)
+    summary, upto = summary_info(conv, {m.id for m in path})
+    parent_title = None
+    if conv.forked_from:
+        src = db.scalar(
+            select(Conversation).where(
+                Conversation.id == conv.forked_from, Conversation.user_id == user.id
+            )
+        )
+        parent_title = src.title if src is not None else None
     return ChatDetailOut(
         **_chat_out(conv).model_dump(),
+        summary=summary,
+        summary_upto_id=upto,
+        forked_from_title=parent_title,
         messages=[
             MessageOut(
                 id=m.id,
                 seq=m.seq,
+                parent_id=m.parent_id,
+                sibling_ids=versions.get(m.id, [m.id]),
                 role=m.role,
                 content=m.content,
                 model=m.model,
@@ -136,7 +164,7 @@ def get_chat(
                 sources=list(m.sources or []),
                 created_at=m.created_at,
             )
-            for m in msgs
+            for m in path
         ],
     )
 
@@ -187,11 +215,36 @@ async def send_message(
     settings = request.app.state.settings
     if len(body.content) > settings.max_message_chars:
         raise HTTPException(413, f"Message too long (max {settings.max_message_chars} chars)")
+    parent = body.parent_id if "parent_id" in body.model_fields_set else CURRENT_BRANCH
+    return await _turn_response(
+        request, user, cid, body.content, body.model, body.attachments, parent_id=parent
+    )
+
+
+@router.post("/chats/{cid}/messages/{mid}/retry")
+async def retry_message(
+    cid: str, mid: int, body: RetryIn, request: Request, user: User = Depends(current_user)
+) -> StreamingResponse:
+    """Answer again: a new version of the reply, beside the old one."""
+    return await _turn_response(request, user, cid, "", body.model, [], retry_of=mid)
+
+
+async def _turn_response(
+    request: Request,
+    user: User,
+    cid: str,
+    content: str,
+    model: str | None,
+    attachments: list[str],
+    *,
+    parent_id: int | None = CURRENT_BRANCH,
+    retry_of: int | None = None,
+) -> StreamingResponse:
     try:
         events = await request.app.state.chat.run_turn(
-            user.id, cid, body.content, body.model, body.attachments
+            user.id, cid, content, model, attachments, parent_id=parent_id, retry_of=retry_of
         )
-    except AttachmentError as exc:
+    except (AttachmentError, BranchError) as exc:
         raise HTTPException(400, str(exc)) from None
     except ConversationNotFoundError:
         raise HTTPException(404, "Chat not found") from None
@@ -213,6 +266,61 @@ async def send_message(
             "x-accel-buffering": "no",
         },
     )
+
+
+@router.post("/chats/{cid}/branch", response_model=ChatDetailOut)
+def select_branch(
+    cid: str,
+    body: BranchIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ChatDetailOut:
+    """Show another version: the branch containing message_id, where it last ended."""
+    try:
+        request.app.state.chat.select_branch(user.id, cid, body.message_id)
+    except ConversationNotFoundError:
+        raise HTTPException(404, "Chat not found") from None
+    except BranchError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ConversationBusyError:
+        raise HTTPException(409, "Wait until the reply has finished") from None
+    db.expire_all()
+    return get_chat(cid, user, db)
+
+
+@router.post("/chats/{cid}/fork", response_model=ChatOut, status_code=201)
+def fork_chat(
+    cid: str,
+    body: ForkIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ChatOut:
+    """Copy the conversation up to a message into a new, separate chat."""
+    try:
+        new_id = request.app.state.chat.fork(user.id, cid, body.message_id)
+    except ConversationNotFoundError:
+        raise HTTPException(404, "Chat not found") from None
+    except BranchError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return _chat_out(_owned(db, user, new_id))
+
+
+@router.post("/chats/{cid}/compact", response_model=CompactOut)
+async def compact_chat(
+    cid: str, request: Request, user: User = Depends(current_user)
+) -> CompactOut:
+    """Summarise the earlier messages now (the model then sees the summary instead)."""
+    try:
+        out = await request.app.state.chat.compact(user.id, cid)
+    except ConversationNotFoundError:
+        raise HTTPException(404, "Chat not found") from None
+    except ConversationBusyError:
+        raise HTTPException(409, "Wait until the reply has finished") from None
+    except CompactionError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return CompactOut(**out)
 
 
 @router.get("/search", response_model=list[SearchHitOut])

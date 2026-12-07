@@ -44,7 +44,22 @@ from vero.providers.base import (
 )
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 from vero.security.redact import redact
+from vero.services.branches import newest_leaf, path_to
+from vero.services.compaction import (
+    KEEP_RECENT_MANUAL,
+    SUMMARY_SYSTEM_PROMPT,
+    Plan,
+    clean_summary,
+    plan,
+    summary_block,
+    summary_info,
+    transcript,
+)
 from vero.services.memory import get_memory, list_memories, memory_block
+
+# parent_id value for "continue the branch being shown" (message ids are positive).
+CURRENT_BRANCH = -1
+SUMMARY_TIMEOUT_SECONDS = 180
 
 TOOL_RISK = {t.name: t.risk for t in ALL_TOOLS}
 # Tools that can only ever be allowed one call at a time (no "Always allow").
@@ -89,6 +104,39 @@ class ConversationBusyError(RuntimeError):
 
 class ConversationNotFoundError(LookupError):
     pass
+
+
+class BranchError(ValueError):
+    """A message to branch from, retry or show is not valid here (shown to the user)."""
+
+
+class CompactionError(RuntimeError):
+    """A chat could not be summarised (shown to the user)."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _chat_messages(db: Session, user_id: str, cid: str) -> list[Message]:
+    return list(
+        db.scalars(
+            select(Message).where(Message.conversation_id == cid, Message.user_id == user_id)
+        )
+    )
+
+
+def branch_title(title: str) -> str:
+    suffix = " (branch)"
+    return title[: 200 - len(suffix)] + suffix
+
+
+def _turns(path: list[Message], upto_id: int | None) -> list[Message]:
+    """Messages the model sees for this branch: those after the summary point, if any."""
+    if upto_id is not None:
+        ids = [m.id for m in path]
+        path = path[ids.index(upto_id) + 1 :]
+    return [m for m in path if m.status == "complete" and m.role in ("user", "assistant")]
 
 
 def clean_title(raw: str) -> str:
@@ -156,15 +204,32 @@ class ChatService:
         content: str,
         model_id: str | None,
         attachment_ids: list[str] | None = None,
+        *,
+        parent_id: int | None = CURRENT_BRANCH,
+        retry_of: int | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """Yield SSE-ready events: start, delta*, then done or error.
+        """Yield SSE-ready events: start, [compacting, compacted], delta*, then done or error.
 
-        Raises ConversationNotFoundError / UnknownModelError / ConversationBusyError
-        before the first event, so the API can answer with a normal HTTP error.
+        parent_id: continue the branch being shown (default), or start a new branch after
+        that assistant message (None: from the very start). This is how an edit works.
+        retry_of: answer that user message again (or the user message before that reply),
+        as a new version beside the old reply; content and attachments are ignored.
+
+        Raises ConversationNotFoundError / UnknownModelError / ConversationBusyError /
+        BranchError / AttachmentError before the first event, so the API can answer with
+        a normal HTTP error.
         """
         if conversation_id in self._busy:
             raise ConversationBusyError(conversation_id)
-        prep = self._prepare(user_id, conversation_id, content, model_id, attachment_ids or [])
+        prep = self._prepare(
+            user_id,
+            conversation_id,
+            content,
+            model_id,
+            attachment_ids or [],
+            parent_id=parent_id,
+            retry_of=retry_of,
+        )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
 
@@ -175,11 +240,46 @@ class ChatService:
         content: str,
         model_id: str | None,
         attachment_ids: list[str] | None = None,
+        *,
+        parent_id: int | None = CURRENT_BRANCH,
+        retry_of: int | None = None,
     ) -> dict[str, Any]:
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
             model_id = model_id or conv.model
             provider, local_model = self.registry.resolve(model_id)  # UnknownModelError
+            msgs = list(
+                db.scalars(
+                    select(Message)
+                    .where(Message.conversation_id == conv.id, Message.user_id == user_id)
+                    .order_by(Message.seq)
+                )
+            )
+            by_id = {m.id: m for m in msgs}
+            again: Message | None = None  # the user message being answered again
+            if retry_of is not None:
+                target = by_id.get(retry_of)
+                if target is not None and target.role == "assistant":
+                    target = by_id.get(target.parent_id) if target.parent_id else None
+                if target is None or target.role != "user":
+                    raise BranchError("That reply can't be retried.")
+                again = target
+                content = target.content
+                attachment_ids = [
+                    str(a["id"])
+                    for a in (target.attachments or [])
+                    if isinstance(a, dict) and a.get("id")
+                ]
+                base = path_to(msgs, target.parent_id) if target.parent_id else []
+            elif parent_id == CURRENT_BRANCH:
+                base = path_to(msgs, conv.leaf_id)
+            elif parent_id is None:
+                base = []
+            else:
+                after = by_id.get(parent_id)
+                if after is None or after.role != "assistant":
+                    raise BranchError("A new version can only follow one of Vero's replies.")
+                base = path_to(msgs, after.id)
             system_prompt: str | None = None
             preset_tools: list[str] | None = None
             preset_kbs: list[str] = []
@@ -223,49 +323,66 @@ class ChatService:
             if runtime is not None and docs:
                 runtime.tainted = True  # attached files are outside content
 
-            prior = list(
-                db.scalars(
-                    select(Message)
-                    .where(Message.conversation_id == conv.id, Message.user_id == user_id)
-                    .order_by(Message.seq)
-                )
-            )
-            last_seq = prior[-1].seq if prior else 0
+            summary, upto_id = summary_info(conv, {m.id for m in base})
+            shown = _turns(base, upto_id)
             history = [
                 ChatTurn(role=m.role, content=_with_attachment_note(m))  # type: ignore[arg-type]
-                for m in prior
-                if m.status == "complete" and m.role in ("user", "assistant")
+                for m in shown
             ]
+            tip_id = base[-1].id if base else None
             resume = None
             if (
                 provider.name == "claude"
                 and conv.sdk_session_id
-                and conv.sdk_last_seq is not None
-                and conv.sdk_last_seq == last_seq
+                and conv.sdk_leaf_id is not None
+                and conv.sdk_leaf_id == tip_id
             ):
                 resume = conv.sdk_session_id
+            compact: Plan | None = None
+            if self.settings.compact_at_chars:
+                compact = plan(
+                    history, [m.id for m in shown], len(model_text), self.settings.compact_at_chars
+                )
+            if compact is not None:
+                resume = None  # the history is rebuilt from the new summary
+            base_extra = system_extra
+            if summary:
+                system_extra += summary_block(summary)
 
-            user_msg = Message(
-                conversation_id=conv.id,
-                user_id=user_id,
-                seq=last_seq + 1,
-                role="user",
-                content=content,
-                model=model_id,
-                attachments=[{"id": d.id, "name": d.name, "kind": d.kind} for d in docs],
-            )
-            db.add(user_msg)
+            next_seq = (max(m.seq for m in msgs) if msgs else 0) + 1
+            if again is None:
+                user_msg = Message(
+                    conversation_id=conv.id,
+                    user_id=user_id,
+                    seq=next_seq,
+                    parent_id=tip_id,
+                    role="user",
+                    content=content,
+                    model=model_id,
+                    attachments=[{"id": d.id, "name": d.name, "kind": d.kind} for d in docs],
+                )
+                db.add(user_msg)
+                db.flush()
+                user_message_id = user_msg.id
+                next_seq += 1
+            else:
+                user_message_id = again.id
+            conv.leaf_id = user_message_id
             conv.model = model_id
             conv.updated_at = utcnow()
             db.commit()
             return {
                 "conversation_id": conv.id,
-                "user_message_id": user_msg.id,
-                "assistant_seq": last_seq + 2,
+                "user_message_id": user_message_id,
+                "assistant_seq": next_seq,
                 "model_id": model_id,
                 "provider": provider,
-                "is_first_turn": not prior,
+                "is_first_turn": not base,
                 "user_content": content,
+                "compact": compact,
+                "history": history,
+                "previous_summary": summary,
+                "base_extra": base_extra,
                 "needs_title": not conv.temporary
                 and not conv.title_generated
                 and conv.id not in self._titles_pending,
@@ -408,6 +525,9 @@ class ChatService:
                     "model": prep["model_id"],
                 },
             }
+            if prep.get("compact") is not None:
+                yield {"event": "compacting", "data": {}}
+                yield await self._compact_for_turn(user_id, prep)
             attempt_resume = request.resume_session_id is not None
             while True:
                 retry = False
@@ -530,6 +650,7 @@ class ChatService:
                 conversation_id=conv.id,
                 user_id=user_id,
                 seq=prep["assistant_seq"],
+                parent_id=prep["user_message_id"],
                 role="assistant",
                 content=text,
                 model=prep["model_id"],
@@ -539,14 +660,174 @@ class ChatService:
                 sources=_sources(prep["request"]),
             )
             db.add(msg)
+            db.flush()
+            conv.leaf_id = msg.id
             if cost:
                 conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
             if status == "complete" and prep["provider"].name == "claude" and session_id:
                 conv.sdk_session_id = session_id
-                conv.sdk_last_seq = prep["assistant_seq"]
+                conv.sdk_leaf_id = msg.id
             conv.updated_at = utcnow()
             db.commit()
             return msg.id, conv.total_cost_usd
+
+    # -- compaction ------------------------------------------------------------------
+    async def _summarise(
+        self,
+        user_id: str,
+        cid: str,
+        model_id: str,
+        previous: str | None,
+        turns: list[ChatTurn],
+    ) -> tuple[str | None, float | None]:
+        try:
+            provider, local_model = self.registry.resolve(model_id)
+            result = await asyncio.wait_for(
+                provider.complete(
+                    local_model,
+                    SUMMARY_SYSTEM_PROMPT,
+                    transcript(previous, turns),
+                    StorageScope(user_id, cid),
+                ),
+                timeout=SUMMARY_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            log.info("summary failed for %s: %s", cid, type(exc).__name__)
+            return None, None
+        text = clean_summary(redact(result.text), self.settings.summary_max_chars)
+        return (text or None), result.cost_usd
+
+    def _store_summary(
+        self, user_id: str, cid: str, text: str, upto_id: int, cost: float | None
+    ) -> float:
+        with self.db.session() as db:
+            conv = get_owned_conversation(db, user_id, cid)
+            conv.summary = text
+            conv.summary_upto_id = upto_id
+            # The provider session still holds the full history: start afresh next time.
+            conv.sdk_session_id = None
+            conv.sdk_leaf_id = None
+            if cost:
+                conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
+            db.commit()
+            return conv.total_cost_usd
+
+    async def _compact_for_turn(self, user_id: str, prep: dict[str, Any]) -> dict[str, Any]:
+        """Automatic compaction before a reply. If summarising fails, the reply still goes
+        ahead with only the recent messages, and the user is told."""
+        request: ChatRequest = prep["request"]
+        p: Plan = prep["compact"]
+        turns: list[ChatTurn] = prep["history"]
+        cid = prep["conversation_id"]
+        request.history = turns[p.cut :]
+        request.resume_session_id = None
+        text, cost = await self._summarise(
+            user_id, cid, prep["model_id"], prep["previous_summary"], turns[: p.cut]
+        )
+        if text is None:
+            return {
+                "event": "notice",
+                "data": {
+                    "message": "This chat is long and summarising the earlier messages failed, "
+                    "so Vero only sees the most recent ones for this reply."
+                },
+            }
+        self._store_summary(user_id, cid, text, p.upto_id, cost)
+        request.system_extra = prep["base_extra"] + summary_block(text)
+        return {"event": "compacted", "data": {"summary": text, "summary_upto_id": p.upto_id}}
+
+    async def compact(self, user_id: str, cid: str) -> dict[str, Any]:
+        """Summarise a chat now, keeping only the last exchange word for word."""
+        if cid in self._busy:
+            raise ConversationBusyError(cid)
+        self._busy.add(cid)
+        try:
+            with self.db.session() as db:
+                conv = get_owned_conversation(db, user_id, cid)
+                msgs = _chat_messages(db, user_id, cid)
+                path = path_to(msgs, conv.leaf_id)
+                previous, upto = summary_info(conv, {m.id for m in path})
+                shown = _turns(path, upto)
+                model_id = conv.model
+            turns = [
+                ChatTurn(role=m.role, content=_with_attachment_note(m))  # type: ignore[arg-type]
+                for m in shown
+            ]
+            p = plan(turns, [m.id for m in shown], 0, 0, keep=KEEP_RECENT_MANUAL, force=True)
+            if p is None:
+                raise CompactionError("There isn't enough new conversation to summarise yet.")
+            text, cost = await self._summarise(user_id, cid, model_id, previous, turns[: p.cut])
+            if text is None:
+                raise CompactionError("Summarising failed. Try again, or pick another model.", 502)
+            total = self._store_summary(user_id, cid, text, p.upto_id, cost)
+            return {"summary": text, "summary_upto_id": p.upto_id, "total_cost_usd": total}
+        finally:
+            self._busy.discard(cid)
+
+    # -- branches ----------------------------------------------------------------------
+    def select_branch(self, user_id: str, cid: str, message_id: int) -> None:
+        """Show the version that contains message_id, where that branch last ended."""
+        if cid in self._busy:
+            raise ConversationBusyError(cid)
+        with self.db.session() as db:
+            conv = get_owned_conversation(db, user_id, cid)
+            msgs = _chat_messages(db, user_id, cid)
+            leaf = newest_leaf(msgs, message_id)
+            if leaf is None:
+                raise BranchError("Message not found in this chat.")
+            conv.leaf_id = leaf.id
+            db.commit()
+
+    def fork(self, user_id: str, cid: str, upto_id: int | None = None) -> str:
+        """Copy the branch up to upto_id (default: the branch shown) into a new chat."""
+        with self.db.session() as db:
+            conv = get_owned_conversation(db, user_id, cid)
+            msgs = _chat_messages(db, user_id, cid)
+            if upto_id is not None and upto_id not in {m.id for m in msgs}:
+                raise BranchError("Message not found in this chat.")
+            path = path_to(msgs, upto_id if upto_id is not None else conv.leaf_id)
+            if not path:
+                raise BranchError("This chat has no messages to branch from yet.")
+            new = Conversation(
+                user_id=user_id,
+                title=branch_title(conv.title),
+                title_generated=True,
+                model=conv.model,
+                preset_id=conv.preset_id,
+                # A branch of a temporary chat is temporary too, and expires with it.
+                temporary=conv.temporary,
+                expires_at=conv.expires_at,
+                forked_from=conv.id,
+            )
+            db.add(new)
+            db.flush()
+            copies: dict[int, int] = {}
+            prev: int | None = None
+            for i, m in enumerate(path, start=1):
+                c = Message(
+                    conversation_id=new.id,
+                    user_id=user_id,
+                    seq=i,
+                    parent_id=prev,
+                    role=m.role,
+                    content=m.content,
+                    model=m.model,
+                    status=m.status,
+                    cost_usd=None,  # costs stay with the chat that paid them
+                    tool_steps=list(m.tool_steps or []),
+                    attachments=list(m.attachments or []),
+                    sources=list(m.sources or []),
+                    created_at=m.created_at,
+                )
+                db.add(c)
+                db.flush()
+                copies[m.id] = prev = c.id
+            new.leaf_id = prev
+            if conv.summary and conv.summary_upto_id in copies:
+                new.summary = conv.summary
+                new.summary_upto_id = copies[conv.summary_upto_id]
+            db.commit()
+            return new.id
 
     # -- titles ------------------------------------------------------------------
     def _spawn_title(

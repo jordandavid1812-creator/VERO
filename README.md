@@ -5,9 +5,9 @@ primary model, and any OpenAI-compatible endpoint (Ollama, OpenRouter, ...) can 
 added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md).
 
 > **Status: M1 (core chat), M1.5 (accounts), M2 (agent loop and tools), M3 (knowledge:
-> documents, search, citations, attachments) and M4 (long-term memory you approve).**
-> Context management, extensibility and layered settings are planned (M5–M7) and
-> **not built yet**.
+> documents, search, citations, attachments), M4 (long-term memory you approve) and M5
+> (long-chat summaries, editing, retries, versions and branches).**
+> Extensibility and layered settings are planned (M6–M7) and **not built yet**.
 
 ## 5-minute quickstart
 
@@ -95,7 +95,9 @@ vero/
 | Memory | Saved memories are used in every chat; secrets and instruction-like suggestions are refused | ✅ M4 |
 | Memory | After reading a web page or document, only suggestions in your own words get through | ✅ M4 |
 | Chat | Temporary chats: no memory, not in history or search, erased after a day | ✅ M4 |
-| Context | Auto-compaction, session fork from any message | ⏳ M5 |
+| Chat | Edit any message or retry any reply; every version is kept and ‹ › switches between them | ✅ M5 |
+| Chat | Branch from any reply into a new, separate chat | ✅ M5 |
+| Context | Long chats are summarised automatically (or on request); all messages stay, the summary is shown | ✅ M5 |
 | Extensibility | External MCP servers, hooks, skills | ⏳ M6 |
 | Settings | Layered settings with provenance in the UI | ⏳ M7 |
 
@@ -127,6 +129,8 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_OCR` | `auto` | Text recognition for scanned PDFs and photos of documents (`off` to disable) |
 | `VERO_OCR_TIMEOUT_SECONDS` | `600` | Time limit for reading one file when OCR may be needed |
 | `VERO_TEMPORARY_CHAT_HOURS` | `24` | Temporary chats are erased this long after they start |
+| `VERO_COMPACT_AT_CHARS` | `240000` | Summarise older messages when what the model would see passes this many characters (about 4 per token); `0` = only on request |
+| `VERO_SUMMARY_MAX_CHARS` | `6000` | Longest summary kept |
 | `VERO_USER_STORAGE_QUOTA_BYTES` | `1000000000` | Upload storage per user |
 | `VERO_PARSE_TIMEOUT_SECONDS` | `60` | Files are read in a separate process that is killed after this |
 | `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |

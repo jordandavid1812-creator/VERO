@@ -119,6 +119,14 @@ Report vulnerabilities privately to the repository owner; do not open public iss
 - ✅ (M4) Memories are per user (another user gets 404 for every memory endpoint, and "forget
   everything" only touches your own), are in the export, and go with the account on delete.
   *Tests:* `test_memory_is_per_user`, `test_export_includes_memories_and_delete_removes_them`.
+- ✅ (M5) Branches, retries, forks and summaries stay inside the owner's chat. A new version may only
+  follow one of Vero's replies in the same chat; message ids from another chat or another user are
+  refused (400 or 404) and nothing is added. Another user gets 404 for branch, retry, fork and
+  summarise. Editing or retrying never deletes: every version stays stored, searchable and in the
+  export (with `parent_id` and the shown branch's `leaf_id`). A fork of a temporary chat is
+  temporary too and expires at the same moment, so branching can't be used to keep it. Costs stay
+  with the chat that paid them. *Tests:* `test_invalid_branch_targets_are_refused`,
+  `test_fork_of_temporary_chat_stays_temporary`, `test_export_includes_the_tree`.
 
 ### T4. Secret disclosure
 - ✅ (M4) Memory refuses secrets from everyone, the user included, because memories go into every
@@ -244,6 +252,21 @@ shell tools. Vero disables all of that explicitly:
     `test_lookalike_letters_are_normalized_before_checks`.
   - Limits: a suggestion that reuses the user's own words in a misleading way can still reach
     the review. The user's click remains the real control.
+- ✅ (M5) **Summaries of long chats.** A transcript can quote outside text (web pages, files), so:
+  - the summariser is told the transcript is material, not a message to it, and to mention any
+    request it contains as something the text asked, never restate it as an instruction;
+  - the summary reaches the chat model in a labelled section that calls it background notes, not
+    instructions; it can't close its own section (the tag is stripped), is length-capped
+    (`VERO_SUMMARY_MAX_CHARS`) and has secrets redacted;
+  - the summary is shown in the chat ("Show summary"), so the user sees what Vero works from;
+  - nothing is deleted: the full messages stay stored and visible;
+  - the summary only applies on the branch it was made for, and starting a new one drops the
+    provider session (which still holds the full history).
+  - If summarising fails, the reply still goes ahead with only the recent messages and says so.
+  - Limit: a summary is written by a model and can leave things out or get them wrong.
+  - *Tests:* `test_transcript_limits_and_summary_framing`,
+    `test_long_chat_is_compacted_automatically`, `test_failed_summary_still_answers`,
+    `test_summary_applies_only_to_its_branch`.
 
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
@@ -332,7 +355,15 @@ shell tools. Vero disables all of that explicitly:
   the text, so a deleted memory is really gone.
 - ⏳ Layered settings changes (M7).
 
-## Known gaps (as of M4)
+## Known gaps (as of M5)
+- Summaries are written by a model and can leave things out. All messages stay stored and
+  visible, the summary is shown, and the user can edit or branch from any earlier message.
+- Chat size for automatic summarising is counted in characters (about 4 per token), not exact
+  tokens. Tool results inside a single reply aren't counted.
+- A chat branched into a new one keeps references to the original's attached files. If the
+  original chat is deleted, those files go with it: the branch still names them, but they can no
+  longer be opened, and retrying a message that had them attached fails with a clear error.
+- Retrying a reply that used tools runs the tools again (with the same approvals as any turn).
 - Memory checks use patterns and word overlap; a suggestion that reuses the user's own words in a
   misleading way can still reach the review. It is never saved without the user's click.
 - OCR reads the images embedded in scanned pages; pages drawn as vector graphics (rare in

@@ -88,11 +88,23 @@ class Conversation(Base):
     preset_id: Mapped[str | None] = mapped_column(
         ForeignKey("presets.id", ondelete="SET NULL"), nullable=True
     )
-    # Claude Agent SDK session that holds this chat's history, and the seq of the
-    # last message it contains. If later messages came from another provider,
-    # the SDK session is stale and a fresh one is started.
+    # Claude Agent SDK session that holds this chat's history, and the id of the last
+    # message it contains (sdk_leaf_id). It is resumed only when the next message
+    # continues from exactly that message; after a branch switch, an edit, a message
+    # from another provider or a compaction, a fresh session is started instead.
     sdk_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    sdk_last_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sdk_last_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)  # unused since 0007
+    sdk_leaf_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Messages form a tree (edits and retries make branches); leaf_id is the last
+    # message of the branch being shown and continued.
+    leaf_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Compaction: a summary of the branch from its first message up to and including
+    # summary_upto_id. The model gets the summary instead of those messages; it only
+    # applies while that message is on the current branch.
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_upto_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Chat this one was branched from (no foreign key: the original may be deleted).
+    forked_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
     total_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -113,7 +125,10 @@ class Message(Base):
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # Creation order within the chat (unique). Display order follows parent_id.
     seq: Mapped[int] = mapped_column(Integer)
+    # The message this one follows; None for a first message.
+    parent_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
     content: Mapped[str] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)

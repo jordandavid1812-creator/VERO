@@ -30,7 +30,7 @@ from vero.services.transcripts import purge_user
 log = logging.getLogger("vero.accounts")
 
 EXPORT_FORMAT = "vero-export"
-EXPORT_VERSION = 3
+EXPORT_VERSION = 4
 
 
 def totp_enabled(user: User) -> bool:
@@ -90,6 +90,8 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
     for m in db.scalars(select(Message).where(Message.user_id == user.id).order_by(Message.seq)):
         msgs.setdefault(m.conversation_id, []).append(
             {
+                "id": m.id,
+                "parent_id": m.parent_id,
                 "seq": m.seq,
                 "role": m.role,
                 "content": m.content,
@@ -151,6 +153,12 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "total_cost_usd": c.total_cost_usd,
                 "created_at": _iso(c.created_at),
                 "updated_at": _iso(c.updated_at),
+                "temporary": bool(c.temporary),
+                "forked_from": c.forked_from,
+                # Messages form a tree (edits and retries); leaf_id ends the branch shown.
+                "leaf_id": c.leaf_id,
+                "summary": c.summary,
+                "summary_upto_id": c.summary_upto_id,
                 "messages": msgs.get(c.id, []),
             }
             for c in convs

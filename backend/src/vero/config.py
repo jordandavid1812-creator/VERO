@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     max_budget_usd: float = Field(default=0.50, gt=0, le=100)
     max_message_chars: int = Field(default=32_000, ge=1, le=500_000)
     provider_timeout_seconds: float = Field(default=300.0, gt=0)
+    # Compaction (M5): when the messages the model would see pass this many characters
+    # (roughly 4 per token), older ones are condensed into a summary. 0 turns it off;
+    # the user can still summarise a chat by hand.
+    compact_at_chars: int = Field(default=240_000, ge=0, le=2_000_000)
+    summary_max_chars: int = Field(default=6_000, ge=500, le=50_000)
 
     # -- agent tools (M2) -------------------------------------------------------------
     # Web search backend: none | searxng | brave | tavily. The tool is offered only

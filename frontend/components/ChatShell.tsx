@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -16,9 +17,12 @@ import {
   fileUrl,
   uploadFile,
   type Chat,
+  type ChatDetail,
   type Doc,
   type Memory,
   type Message,
+  type AttachmentRef,
+  type TurnTarget,
   type Passage,
   type ModelInfo,
   type PendingApproval,
@@ -38,6 +42,10 @@ import {
   IconArrowUp,
   IconBell,
   IconBook,
+  IconBranch,
+  IconChevron,
+  IconLayers,
+  IconRefresh,
   IconCalendar,
   IconCheck,
   IconClip,
@@ -57,6 +65,9 @@ import {
   IconStop,
   IconTrash,
 } from "./Icons";
+
+// The open chat: list fields, plus branch and summary details once loaded.
+type ActiveChat = Chat & Partial<Pick<ChatDetail, "summary" | "summary_upto_id" | "forked_from_title">>;
 
 type Props = { user: User; onLogout: () => void; onAccountDeleted: () => void };
 
@@ -99,6 +110,41 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+const ACT =
+  "inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40";
+
+/** ‹ 2/3 › for a message that was edited or retried. */
+function Versions({ m, onPick, disabled }: { m: Message; onPick: (id: number) => void; disabled: boolean }) {
+  const ids = m.sibling_ids ?? [];
+  const i = ids.indexOf(m.id);
+  if (ids.length < 2 || i < 0) return null;
+  return (
+    <span role="group" aria-label="Versions" className="inline-flex items-center text-zinc-400">
+      <button
+        type="button"
+        aria-label="Previous version"
+        disabled={disabled || i === 0}
+        onClick={() => onPick(ids[i - 1])}
+        className="rounded-md p-1 hover:bg-white/5 hover:text-white disabled:opacity-30"
+      >
+        <IconChevron left />
+      </button>
+      <span className="min-w-8 text-center tabular-nums" data-testid="version" aria-label={`Version ${i + 1} of ${ids.length}`}>
+        {i + 1}/{ids.length}
+      </span>
+      <button
+        type="button"
+        aria-label="Next version"
+        disabled={disabled || i === ids.length - 1}
+        onClick={() => onPick(ids[i + 1])}
+        className="rounded-md p-1 hover:bg-white/5 hover:text-white disabled:opacity-30"
+      >
+        <IconChevron />
+      </button>
+    </span>
+  );
+}
+
 function ThinkingIndicator({ label = "Thinking" }: { label?: string }) {
   return (
     <span className="inline-flex items-center gap-2.5 py-1 text-sm">
@@ -118,7 +164,7 @@ const money = (v: number | null | undefined) =>
 export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [active, setActive] = useState<Chat | null>(null);
+  const [active, setActive] = useState<ActiveChat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [model, setModel] = useState<string>("");
@@ -145,6 +191,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [announce, setAnnounce] = useState("");
+  // Branches and compaction (M5).
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [summarising, setSummarising] = useState(false);
+  const activeIdRef = useRef<string | null>(null);
+  const tempIdRef = useRef(0); // ids for messages not saved yet (negative)
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
   const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -200,29 +256,6 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
   }, [input]);
 
-  // Keyboard shortcuts. Ctrl/Cmd+Shift+O: new chat. Ctrl/Cmd+K: search chats.
-  // "/" (when not typing): focus the message box.
-  useEffect(() => {
-    function onKey(e: globalThis.KeyboardEvent) {
-      const mod = e.ctrlKey || e.metaKey;
-      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]");
-      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        newChat();
-        composerRef.current?.focus();
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSidebarOpen(true);
-        searchRef.current?.focus();
-      } else if (e.key === "/" && !mod && !typing) {
-        e.preventDefault();
-        composerRef.current?.focus();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
   // Debounced search across chats.
   useEffect(() => {
     const q = query.trim();
@@ -248,6 +281,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setMessages(detail.messages);
     setApprovals([]);
     setPending([]);
+    setEditing(null);
+    setNotice(null);
     setModel(detail.model);
     void loadMemories(); // suggestions may have arrived from another tab or device
   }
@@ -260,9 +295,34 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setApprovals([]);
     setPending([]);
     setError(null);
+    setNotice(null);
+    setEditing(null);
     setSidebarOpen(false);
     setTemporary(false);
   }
+
+  // Keyboard shortcuts. Ctrl/Cmd+Shift+O: new chat. Ctrl/Cmd+K: search chats.
+  // "/" (when not typing): focus the message box.
+  useEffect(() => {
+    function onKey(e: globalThis.KeyboardEvent) {
+      const mod = e.ctrlKey || e.metaKey;
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]");
+      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        newChat();
+        composerRef.current?.focus();
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSidebarOpen(true);
+        searchRef.current?.focus();
+      } else if (e.key === "/" && !mod && !typing) {
+        e.preventDefault();
+        composerRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   async function changeModel(id: string) {
     setModel(id);
@@ -363,27 +423,127 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     e?.preventDefault();
     const content = input.trim();
     if (!content || sending || reading || uploading) return;
+    const files = pending.filter((d) => d.status === "ready");
+    await runTurn({
+      content,
+      attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
+      target: { kind: "continue" },
+      keep: messages,
+      onStarted: () => {
+        setInput("");
+        setPending([]);
+      },
+    });
+  }
+
+  /** Save an edited message as a new version (the old one stays, reachable with ‹ ›). */
+  async function saveEdit(m: Message, text: string) {
+    const content = text.trim();
+    if (!content || sending) return;
+    const idx = messages.findIndex((x) => x.id === m.id);
+    setEditing(null);
+    await runTurn({
+      content,
+      attachments: m.attachments ?? [],
+      target: { kind: "edit", parentId: m.parent_id ?? null },
+      keep: messages.slice(0, Math.max(idx, 0)),
+    });
+  }
+
+  /** Answer the same message again; the new reply sits beside the old one. */
+  async function retryReply(m: Message) {
+    if (sending) return;
+    const idx = messages.findIndex((x) => x.id === m.id);
+    await runTurn({
+      content: "",
+      attachments: [],
+      target: { kind: "retry", messageId: m.id },
+      keep: messages.slice(0, Math.max(idx, 0)),
+    });
+  }
+
+  async function showVersion(id: number) {
+    if (!activeId || sending) return;
+    try {
+      const detail = await api.selectBranch(activeId, id);
+      setActive(detail);
+      setMessages(detail.messages);
+      setAnnounce("Showing another version.");
+    } catch (err) {
+      setError(errText(err));
+    }
+  }
+
+  async function branchFrom(m: Message) {
+    if (!activeId) return;
+    try {
+      const chat = await api.forkChat(activeId, m.id);
+      await loadChats();
+      await openChat(chat.id);
+      setAnnounce("Opened a new chat that continues from that message.");
+    } catch (err) {
+      setError(errText(err));
+    }
+  }
+
+  async function summariseNow() {
+    if (!activeId || sending || summarising) return;
+    setSummarising(true);
     setError(null);
+    try {
+      const out = await api.compactChat(activeId);
+      setActive((a) =>
+        a ? { ...a, summary: out.summary, summary_upto_id: out.summary_upto_id, total_cost_usd: out.total_cost_usd } : a,
+      );
+      setAnnounce("Earlier messages were summarised.");
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setSummarising(false);
+    }
+  }
+
+  async function refreshActive(chatId: string) {
+    try {
+      const detail = await api.chat(chatId);
+      if (activeIdRef.current !== chatId) return;
+      setActive(detail);
+      setMessages(detail.messages);
+    } catch {
+      // Keep what is on screen; opening the chat again reloads it.
+    }
+  }
+
+  async function runTurn(opts: {
+    content: string;
+    attachments: AttachmentRef[];
+    target: TurnTarget;
+    keep: Message[];
+    onStarted?: () => void;
+  }) {
+    if (sending) return;
+    setError(null);
+    setNotice(null);
     setSending(true);
     const isNew = messages.length === 0;
-    const files = pending.filter((d) => d.status === "ready");
+    let chatId: string | null = null;
+    let aborted = false;
     try {
-      const chatId = await ensureChat();
-      setInput("");
-      setPending([]);
+      chatId = await ensureChat();
+      opts.onStarted?.();
       setFollowing(true);
       setAnnounce("");
       const now = new Date().toISOString();
+      tempIdRef.current -= 2;
       const userMsg: Message = {
-        id: -Date.now(), seq: 0, role: "user", content, model, status: "complete",
-        cost_usd: null, created_at: now,
-        attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
+        id: tempIdRef.current, seq: 0, role: "user", content: opts.content, model, status: "complete",
+        cost_usd: null, created_at: now, attachments: opts.attachments,
       };
       const draft: Message = {
-        id: -Date.now() - 1, seq: 0, role: "assistant", content: "", model,
+        id: tempIdRef.current - 1, seq: 0, role: "assistant", content: "", model,
         status: "streaming", cost_usd: null, created_at: now,
       };
-      setMessages((m) => [...m, userMsg, draft]);
+      setMessages([...opts.keep, ...(opts.target.kind === "retry" ? [] : [userMsg]), draft]);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       const patchDraft = (fn: (d: Message) => Message) =>
@@ -391,7 +551,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
 
       await streamMessage(
         chatId,
-        content,
+        opts.content,
         model,
         (ev) => {
           if (ev.event === "delta") patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
@@ -412,6 +572,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             patchDraft((d) => ({ ...d, status: "error" }));
             setError(ev.data.message);
             setAnnounce("The reply failed.");
+          } else if (ev.event === "compacting") {
+            setCompacting(true);
+            setAnnounce("This chat is long. Summarising the earlier messages first.");
+          } else if (ev.event === "compacted") {
+            setCompacting(false);
+            setActive((a) => (a ? { ...a, summary: ev.data.summary, summary_upto_id: ev.data.summary_upto_id } : a));
+          } else if (ev.event === "notice") {
+            setCompacting(false);
+            setNotice(ev.data.message);
           } else if (ev.event === "tool_start") {
             patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
           } else if (ev.event === "tool_end") {
@@ -429,12 +598,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           }
         },
         ctrl.signal,
-        files.map((d) => d.id),
+        opts.attachments.map((a) => a.id),
+        opts.target,
       );
       await loadChats();
       if (isNew && !temporary) void pollTitle(chatId);
     } catch (err) {
       if ((err as Error).name === "AbortError") {
+        aborted = true;
         setMessages((m) => m.map((x) => (x.status === "streaming" ? { ...x, status: "stopped" } : x)));
       } else {
         setError(err instanceof ApiError ? err.message : "Sending failed");
@@ -443,7 +614,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     } finally {
       abortRef.current = null;
       setSending(false);
+      setCompacting(false);
       setApprovals([]);
+    }
+    // Reload from the server: real ids and versions for edit, retry and ‹ ›.
+    // After Stop, the server saves the partial reply a moment later.
+    if (chatId) {
+      const id = chatId;
+      if (aborted) setTimeout(() => void refreshActive(id), 600);
+      else await refreshActive(id);
     }
   }
 
@@ -717,6 +896,18 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               ))}
             </select>
           )}
+          {active && messages.length >= 4 && (
+            <button
+              type="button"
+              onClick={() => void summariseNow()}
+              disabled={sending || summarising}
+              aria-label="Summarise earlier messages"
+              title="Summarise earlier messages: Vero works from a summary of them, so long chats stay fast and affordable. Nothing is deleted."
+              className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white disabled:opacity-40"
+            >
+              {summarising ? <span className="loader-ring" aria-hidden="true" /> : <IconLayers className="h-5 w-5" />}
+            </button>
+          )}
           <select
             aria-label="Model"
             value={model}
@@ -758,6 +949,29 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 </span>
               </p>
             )}
+            {active?.forked_from && (
+              <p
+                data-testid="forked-banner"
+                className="glass flex items-center gap-2 rounded-2xl px-3 py-2 text-sm text-zinc-300"
+              >
+                <IconBranch className="h-4 w-4 shrink-0 text-sky-300" />
+                <span>
+                  Branched from{" "}
+                  {active.forked_from_title ? (
+                    <button
+                      type="button"
+                      onClick={() => void openChat(active.forked_from!)}
+                      className="font-medium text-sky-200 underline underline-offset-2 hover:text-white"
+                    >
+                      {active.forked_from_title}
+                    </button>
+                  ) : (
+                    "a chat that has since been deleted"
+                  )}
+                  . Changes here don&apos;t affect it.
+                </span>
+              </p>
+            )}
             {empty && (
               <div className="vero-rise flex flex-col items-center text-center">
                 <Orb state={sending ? "thinking" : "idle"} className="h-36 w-36 sm:h-52 sm:w-52" />
@@ -771,10 +985,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               </div>
             )}
             {messages.map((m) => (
-              <article key={m.id} data-role={m.role} data-status={m.status} className="vero-rise group/msg flex flex-col">
+              <Fragment key={m.id}>
+              <article data-role={m.role} data-status={m.status} className="vero-rise group/msg flex flex-col">
                 <h3 className="sr-only">{m.role === "user" ? "You said" : "Vero said"}</h3>
                 {m.role === "user" ? (
-                  <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1.5">
+                  <div className={`ml-auto flex flex-col items-end gap-1.5 ${editing?.id === m.id ? "w-full" : "max-w-[85%]"}`}>
                     {(m.attachments ?? []).length > 0 && (
                       <ul aria-label="Attached files" className="flex flex-wrap justify-end gap-1.5">
                         {(m.attachments ?? []).map((a) => (
@@ -796,10 +1011,64 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         ))}
                       </ul>
                     )}
-                    <div className="bubble-user whitespace-pre-wrap rounded-3xl rounded-br-md px-4 py-2.5 text-white">
-                      {m.content}
+                    {editing?.id === m.id ? (
+                      <form
+                        aria-label="Edit message"
+                        className="w-full"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void saveEdit(m, editing.text);
+                        }}
+                      >
+                        <textarea
+                          aria-label="Edited message"
+                          value={editing.text}
+                          autoFocus
+                          rows={3}
+                          onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setEditing(null);
+                            else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                              e.preventDefault();
+                              void saveEdit(m, editing.text);
+                            }
+                          }}
+                          className="vero-composer block max-h-72 w-full resize-y rounded-2xl p-3 text-[15px] text-zinc-100 outline-none"
+                        />
+                        <div className="mt-2 flex items-center justify-end gap-2">
+                          <span className="mr-auto hidden text-[11px] text-zinc-500 sm:inline">Your original stays as an earlier version.</span>
+                          <button type="button" onClick={() => setEditing(null)} className="vero-chip whitespace-nowrap rounded-full px-3 py-1.5 text-sm">
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={!editing.text.trim() || sending}
+                            className="vero-primary whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium"
+                          >
+                            Save and send
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="bubble-user whitespace-pre-wrap rounded-3xl rounded-br-md px-4 py-2.5 text-white">
+                        {m.content}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-0.5 pr-1 text-xs text-zinc-500">
+                      <Versions m={m} onPick={(id) => void showVersion(id)} disabled={sending} />
+                      {m.id > 0 && !sending && editing?.id !== m.id && (
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ id: m.id, text: m.content })}
+                          title="Edit and send again as a new version"
+                          className={ACT}
+                        >
+                          <IconPencil className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                      )}
+                      <span className="pl-1 text-[11px]">{clock(m.created_at)}</span>
                     </div>
-                    <span className="pr-1 text-[11px] text-zinc-500">{clock(m.created_at)}</span>
                   </div>
                 ) : (
                   <div className="flex max-w-full gap-3">
@@ -823,7 +1092,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                           <Markdown text={m.content} />
                         </div>
                       ) : m.status === "streaming" && approvals.length === 0 ? (
-                        <ThinkingIndicator label={(m.tool_steps ?? []).some((s) => s.status === "running") ? "Working" : "Thinking"} />
+                        <ThinkingIndicator
+                          label={
+                            compacting
+                              ? "Summarising earlier messages"
+                              : (m.tool_steps ?? []).some((s) => s.status === "running")
+                                ? "Working"
+                                : "Thinking"
+                          }
+                        />
                       ) : null}
                       {(m.sources ?? []).length > 0 && (
                         <div className="mt-2">
@@ -846,6 +1123,29 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       )}
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
                         {m.content && m.status !== "streaming" && <CopyButton text={m.content} />}
+                        {m.status !== "streaming" && m.id > 0 && !sending && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void retryReply(m)}
+                              title="Answer again with the model selected above. The current reply stays as a version."
+                              className={ACT}
+                            >
+                              <IconRefresh className="h-3.5 w-3.5" />
+                              Retry
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void branchFrom(m)}
+                              title="Continue from this reply in a new, separate chat"
+                              className={ACT}
+                            >
+                              <IconBranch className="h-3.5 w-3.5" />
+                              Branch
+                            </button>
+                          </>
+                        )}
+                        <Versions m={m} onPick={(id) => void showVersion(id)} disabled={sending} />
                         <span>{modelLabel(m.model)}</span>
                         {m.cost_usd ? <span>· {money(m.cost_usd)}</span> : null}
                         {m.status !== "streaming" && clock(m.created_at) && <span>· {clock(m.created_at)}</span>}
@@ -856,6 +1156,20 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   </div>
                 )}
               </article>
+              {active?.summary && active.summary_upto_id === m.id && (
+                <details data-testid="summary-divider" className="group/sum rounded-2xl border border-dashed border-violet-400/30 bg-violet-500/5 px-4 py-2 text-sm">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-violet-200">
+                    <IconLayers className="h-4 w-4 shrink-0" />
+                    <span className="flex-1">
+                      Earlier messages summarised. Vero now works from a summary of everything above.
+                    </span>
+                    <span className="text-xs text-violet-300/80 group-open/sum:hidden">Show summary</span>
+                    <span className="hidden text-xs text-violet-300/80 group-open/sum:inline">Hide</span>
+                  </summary>
+                  <p className="mt-2 whitespace-pre-wrap text-zinc-300">{active.summary}</p>
+                </details>
+              )}
+              </Fragment>
             ))}
             {activeId && toReview.some((m) => m.conversation_id === activeId) && (
               <section aria-label="Memory suggestions" className="space-y-2">
@@ -887,6 +1201,20 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           {announce}
         </div>
 
+        {notice && (
+          <div className="mx-auto w-full max-w-3xl px-3">
+            <p
+              role="status"
+              data-testid="notice"
+              className="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
+            >
+              <span className="flex-1">{notice}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="px-1 text-amber-200/80 hover:text-white">
+                ✕
+              </button>
+            </p>
+          </div>
+        )}
         {error && (
           <div className="mx-auto w-full max-w-3xl px-3">
             <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">

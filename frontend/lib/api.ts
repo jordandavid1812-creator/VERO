@@ -39,10 +39,16 @@ export type Chat = {
   // Temporary chat: no memory, not in the chat list or search, erased at expires_at.
   temporary?: boolean;
   expires_at?: string | null;
+  // Chat this one was branched from ("Branch in new chat").
+  forked_from?: string | null;
 };
 export type Message = {
   id: number;
   seq: number;
+  // Branches: the message this one follows, and every version of this message
+  // (itself included, oldest first). More than one version: it was edited or retried.
+  parent_id?: number | null;
+  sibling_ids?: number[];
   role: "user" | "assistant";
   content: string;
   model: string | null;
@@ -141,7 +147,13 @@ export type ToolSettings = {
   rules: PermissionRule[];
   subagents: string[];
 };
-export type ChatDetail = Chat & { messages: Message[] };
+export type ChatDetail = Chat & {
+  messages: Message[];
+  // Compaction: Vero sees this summary instead of the messages up to summary_upto_id.
+  summary?: string | null;
+  summary_upto_id?: number | null;
+  forked_from_title?: string | null;
+};
 export type Preset = {
   id: string;
   name: string;
@@ -249,6 +261,15 @@ export const api = {
   patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id">>) =>
     request<Chat>("PATCH", `/api/chats/${id}`, body),
   deleteChat: (id: string) => request<void>("DELETE", `/api/chats/${id}`),
+  selectBranch: (id: string, messageId: number) =>
+    request<ChatDetail>("POST", `/api/chats/${id}/branch`, { message_id: messageId }),
+  forkChat: (id: string, messageId?: number) =>
+    request<Chat>("POST", `/api/chats/${id}/fork`, messageId ? { message_id: messageId } : {}),
+  compactChat: (id: string) =>
+    request<{ summary: string; summary_upto_id: number; total_cost_usd: number }>(
+      "POST",
+      `/api/chats/${id}/compact`,
+    ),
   search: (q: string) => request<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}`),
   presets: () => request<Preset[]>("GET", "/api/presets"),
   createPreset: (body: Omit<Preset, "id" | "updated_at">) =>
@@ -373,7 +394,16 @@ export type StreamEvent =
   | { event: "tool_start"; data: ToolStep }
   | { event: "tool_end"; data: { id: string; status: "done" | "error"; output: string | null } }
   | { event: "approval"; data: PendingApproval }
-  | { event: "approval_done"; data: { approval_id: string; decision: string } };
+  | { event: "approval_done"; data: { approval_id: string; decision: string } }
+  | { event: "compacting"; data: Record<string, never> }
+  | { event: "compacted"; data: { summary: string; summary_upto_id: number } }
+  | { event: "notice"; data: { message: string } };
+
+/** Where a reply goes: continue the chat, a new version after a reply (edit), or a retry. */
+export type TurnTarget =
+  | { kind: "continue" }
+  | { kind: "edit"; parentId: number | null }
+  | { kind: "retry"; messageId: number };
 
 /** POST a message and parse the text/event-stream reply incrementally. */
 export async function streamMessage(
@@ -383,12 +413,23 @@ export async function streamMessage(
   onEvent: (ev: StreamEvent) => void,
   signal?: AbortSignal,
   attachments: string[] = [],
+  target: TurnTarget = { kind: "continue" },
 ): Promise<void> {
-  const res = await fetch(`/api/chats/${chatId}/messages`, {
+  const retry = target.kind === "retry";
+  const url = retry ? `/api/chats/${chatId}/messages/${target.messageId}/retry` : `/api/chats/${chatId}/messages`;
+  const body = retry
+    ? { ...(model ? { model } : {}) }
+    : {
+        content,
+        ...(model ? { model } : {}),
+        ...(attachments.length ? { attachments } : {}),
+        ...(target.kind === "edit" ? { parent_id: target.parentId } : {}),
+      };
+  const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
     credentials: "same-origin",
-    body: JSON.stringify({ content, ...(model ? { model } : {}), ...(attachments.length ? { attachments } : {}) }),
+    body: JSON.stringify(body),
     signal,
   });
   if (!res.ok || !res.body) throw new ApiError(res.status, await errorText(res));

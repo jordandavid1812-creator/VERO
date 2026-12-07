@@ -146,3 +146,28 @@ export const IconFile = (p: P) => (
     <path d="M14 2v6h6M8 13h8M8 17h5" />
   </Svg>
 );
+export const IconRefresh = (p: P) => (
+  <Svg {...p}>
+    <path d="M21 12a9 9 0 1 1-2.6-6.4L21 8" />
+    <path d="M21 3v5h-5" />
+  </Svg>
+);
+export const IconBranch = (p: P) => (
+  <Svg {...p}>
+    <circle cx="6" cy="5" r="2" />
+    <circle cx="6" cy="19" r="2" />
+    <circle cx="18" cy="8" r="2" />
+    <path d="M6 7v10M18 10c0 4-6 3-11.2 7.4" />
+  </Svg>
+);
+export const IconLayers = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 3l9 5-9 5-9-5z" />
+    <path d="M3 13l9 5 9-5" />
+  </Svg>
+);
+export const IconChevron = ({ className = "h-3.5 w-3.5", left = false }: P & { left?: boolean }) => (
+  <Svg className={className}>
+    <path d={left ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} />
+  </Svg>
+);

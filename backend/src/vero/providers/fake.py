@@ -55,6 +55,7 @@ class FakeProvider:
             if request.model == "markdown"
             else f"Echo: {request.user_message} (history={len(request.history)})"
             + (f" [images: {', '.join(i.name for i in request.images)}]" if request.images else "")
+            + (" [summary]" if "<conversation_summary>" in request.system_extra else "")
         )
         for i in range(0, len(reply), 8):
             if self.delay:
@@ -107,6 +108,14 @@ class FakeProvider:
     async def complete(
         self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
     ) -> Completion:
+        if "<transcript>" in prompt:
+            # Summary: the user's lines, so tests can see what was folded in.
+            said = [
+                ln.strip()
+                for block in prompt.split("[user]\n")[1:]
+                for ln in block.splitlines()[:1]
+            ]
+            return Completion(text="Summary: " + " | ".join(said), cost_usd=0.0002)
         first_line = prompt.split("User:", 1)[-1].strip().splitlines()[0]
         words = first_line.split()[:5]
         return Completion(text='"' + " ".join(words).title() + '"', cost_usd=0.0001)

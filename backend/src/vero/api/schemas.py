@@ -222,11 +222,16 @@ class ChatOut(BaseModel):
     updated_at: datetime
     temporary: bool = False
     expires_at: datetime | None = None
+    forked_from: str | None = None
 
 
 class MessageOut(BaseModel):
     id: int
     seq: int
+    parent_id: int | None = None
+    # All versions of this message (itself included), oldest first; more than one
+    # means it was edited or retried.
+    sibling_ids: list[int] = []
     role: str
     content: str
     model: str | None
@@ -239,7 +244,12 @@ class MessageOut(BaseModel):
 
 
 class ChatDetailOut(ChatOut):
+    # The branch being shown, first message to last.
     messages: list[MessageOut]
+    # Compaction: what the model sees instead of the messages up to summary_upto_id.
+    summary: str | None = None
+    summary_upto_id: int | None = None
+    forked_from_title: str | None = None
 
 
 class SendIn(In):
@@ -247,6 +257,28 @@ class SendIn(In):
     model: ModelId | None = None
     # Files already uploaded to this chat (POST /api/chats/{id}/attachments).
     attachments: list[ObjId] = Field(default_factory=list, max_length=10)
+    # Start a new version: the reply this message follows (null: the very start).
+    # Leave it out to continue the branch being shown.
+    parent_id: int | None = Field(default=None, ge=1)
+
+
+class RetryIn(In):
+    model: ModelId | None = None
+
+
+class BranchIn(In):
+    message_id: int = Field(ge=1)
+
+
+class ForkIn(In):
+    # Copy up to and including this message; leave it out for the branch being shown.
+    message_id: int | None = Field(default=None, ge=1)
+
+
+class CompactOut(BaseModel):
+    summary: str
+    summary_upto_id: int
+    total_cost_usd: float
 
 
 class SearchHitOut(BaseModel):
