@@ -480,6 +480,11 @@ shell tools. Vero disables all of that explicitly:
     `test_after_outside_content_only_known_links_open`, `test_a_due_task_is_claimed_once`,
     `test_each_person_sees_only_their_own_tasks`, E2E `scheduled tasks: …`.
 
+- ✅ (Proactive 2) **Watched pages can't steer Vero.** A watcher only compares a page's text
+  (a SHA-256 of the normalised text, the extracted price, or whether a word is present). No
+  model reads the page, so nothing on it can trigger an action, change a setting or reach
+  memory; what it shows the user is plain text. *Test:* `test_page_text_cannot_act`.
+
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
   URLs and non-canonical numeric hosts (`2130706433`, `0x7f.1`, `127.1`, octal). DNS is resolved
@@ -494,6 +499,14 @@ shell tools. Vero disables all of that explicitly:
   `test_dns_rebinding_is_blocked`, `test_too_many_redirects`, `test_response_size_is_capped`,
   `test_fetch_times_out`, `test_real_resolver_blocks_localhost`. Also checked live with Claude:
   a request for `http://127.0.0.1:8000/healthz` was blocked.
+- ✅ (Proactive 2) **Watchers** use the same `safe_fetch`: the address is checked when the
+  watcher is saved and again, with DNS pinning and per-hop redirect checks, on every look. An
+  address that becomes private (rebinding) or redirects inside pauses the watcher at once and
+  tells the user. Limits: 20 watchers per person, checks every 15 minutes at the most,
+  "check now" at most every 2 minutes, 4 checks at a time, 5 failures in a row pause it.
+  *Tests:* `test_bad_watchers_are_refused`, `test_unreachable_addresses_pause_at_once`
+  (loopback name, rebinding, redirect), `test_limits_and_privacy`,
+  `test_check_now_is_rate_limited`, `test_failures_pause_the_watcher`, E2E `watchers: …`.
 - Search providers (SearXNG/Brave/Tavily) are operator config; only http(s) result URLs are kept.
 - Note: `VERO_OPENAI_COMPAT` base URLs are **operator config** and may point at private
   addresses (a local Ollama, for example). They are not reachable or changeable by the model or by users.
@@ -573,6 +586,12 @@ shell tools. Vero disables all of that explicitly:
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
 ## Known gaps (as of M7)
+- Watchers: a page whose content changes on every load (adverts, timestamps, counters) will
+  report a change every check for "any change"; use a keyword or price watcher for those.
+  Prices are read as the first amount with a currency sign or code (optionally near given
+  words); comma thousands and a dot for decimals only (e.g. not "1.299,00"). Pages built by
+  JavaScript after loading show only their initial HTML. News is shown in the app; push, email
+  and Telegram alerts come with notifications.
 - Scheduled tasks: a run's reads (web search and fetch, notes, knowledge) are done without
   asking, because nobody is there to ask; the link rule above limits where `web_fetch` can go
   after outside content. The scheduler runs inside the API process: tasks due while it is down

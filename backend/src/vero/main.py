@@ -29,6 +29,7 @@ from vero.api import (
     shares,
     tasks,
     tools_api,
+    watchers,
 )
 from vero.config import Settings, get_settings
 from vero.db import Database
@@ -48,6 +49,7 @@ from vero.services.accounts import issue_setup_token
 from vero.services.chat import ChatService
 from vero.services.tasks import TaskRunner
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
+from vero.services.watchers import WatchRunner
 
 HOOKS_WATCH_SECONDS = 3.0
 
@@ -121,14 +123,19 @@ def create_app(
         sweeper = asyncio.create_task(_sweep_temporary_chats(app))
         await app.state.mcp.start()
         hooks_watcher = asyncio.create_task(_watch_hooks(app))
-        scheduler = (
-            asyncio.create_task(app.state.tasks.loop()) if settings.enable_scheduler else None
+        loops = (
+            [
+                asyncio.create_task(app.state.tasks.loop()),
+                asyncio.create_task(app.state.watchers.loop()),
+            ]
+            if settings.enable_scheduler
+            else []
         )
         yield
-        if scheduler is not None:
-            scheduler.cancel()
+        for job in loops:
+            job.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await scheduler
+                await job
         await app.state.mcp.stop()
         hooks_watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -162,6 +169,7 @@ def create_app(
     )
     app.state.prefs = app.state.chat.prefs
     app.state.tasks = TaskRunner(db, settings, app.state.chat)
+    app.state.watchers = WatchRunner(db, settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -186,6 +194,7 @@ def create_app(
     app.include_router(settings_api.router)
     app.include_router(shares.router)
     app.include_router(tasks.router)
+    app.include_router(watchers.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

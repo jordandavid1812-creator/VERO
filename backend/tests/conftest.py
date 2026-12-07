@@ -25,6 +25,7 @@ def settings(tmp_path: Path) -> Settings:
         enable_fake_provider=True,
         default_model="fake:echo",
         anthropic_api_key=None,
+        enable_scheduler=False,  # tests drive tasks and watchers themselves
     )
 
 

@@ -9,7 +9,7 @@ from vero.agent.tools.base import ToolArgs, ToolContext, ToolError, ToolSpec
 from vero.config import Settings
 from vero.net.html_text import html_to_text
 from vero.net.search import BraveSearch, SearchBackend, SearxngSearch, TavilySearch
-from vero.net.ssrf import BlockedURLError, FetchPolicy, safe_fetch
+from vero.net.ssrf import BlockedURLError, FetchPolicy, FetchResult, safe_fetch
 
 TEXT_TYPES = ("text/html", "application/xhtml", "text/plain", "text/markdown", "application/json",
               "text/xml", "application/xml", "text/csv")  # fmt: skip
@@ -49,20 +49,17 @@ async def _search(ctx: ToolContext, a: SearchArgs) -> str:
     return "\n\n".join(f"{i}. {h.title}\n   {h.url}\n   {h.snippet}" for i, h in enumerate(hits, 1))
 
 
-async def _fetch(ctx: ToolContext, a: FetchArgs) -> str:
-    s = ctx.settings
-    policy = FetchPolicy(
+def fetch_policy(s: Settings) -> FetchPolicy:
+    return FetchPolicy(
         deny_domains=tuple(s.fetch_deny_domains),
         max_bytes=s.fetch_max_bytes,
         timeout_seconds=s.fetch_timeout_seconds,
         max_redirects=s.fetch_max_redirects,
     )
-    try:
-        res = await safe_fetch(a.url, policy, backend=ctx.fetch_backend)
-    except BlockedURLError as exc:
-        raise ToolError(f"Blocked: {exc}") from exc
-    except (httpx.HTTPError, TimeoutError) as exc:
-        raise ToolError(f"Fetch failed ({type(exc).__name__})") from exc
+
+
+def decode_page(res: FetchResult) -> tuple[str, str]:
+    """(title, text) of a fetched page; ToolError for errors and non-text answers."""
     ctype = res.content_type.split(";")[0].strip().lower()
     if res.status >= 400:
         raise ToolError(f"The server answered HTTP {res.status}")
@@ -74,6 +71,18 @@ async def _fetch(ctx: ToolContext, a: FetchArgs) -> str:
         not ctype and "<html" in text[:500].lower()
     ):
         title, text = html_to_text(text)
+    return title, text
+
+
+async def _fetch(ctx: ToolContext, a: FetchArgs) -> str:
+    policy = fetch_policy(ctx.settings)
+    try:
+        res = await safe_fetch(a.url, policy, backend=ctx.fetch_backend)
+    except BlockedURLError as exc:
+        raise ToolError(f"Blocked: {exc}") from exc
+    except (httpx.HTTPError, TimeoutError) as exc:
+        raise ToolError(f"Fetch failed ({type(exc).__name__})") from exc
+    title, text = decode_page(res)
     clipped = len(text) > a.max_chars
     text = text[: a.max_chars]
     head = f"URL: {res.url}\n" + (f"Title: {title}\n" if title else "")

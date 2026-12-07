@@ -159,6 +159,45 @@ export type TaskBody = {
   timezone?: string;
   model?: string | null;
 };
+export type WatchKind = "change" | "price" | "keyword";
+export type Watcher = {
+  id: string;
+  name: string;
+  url: string;
+  kind: WatchKind;
+  threshold: number | null;
+  keyword: string | null;
+  near: string | null;
+  interval_minutes: number;
+  enabled: boolean;
+  next_check_at: string | null;
+  last_checked_at: string | null;
+  last_value: string | null;
+  last_status: "ok" | "error" | null;
+  last_error: string | null;
+  failures: number;
+  unseen: number;
+};
+export type WatcherBody = {
+  url?: string;
+  kind?: WatchKind;
+  name?: string;
+  threshold?: number | null;
+  keyword?: string | null;
+  near?: string | null;
+  interval_minutes?: number;
+  enabled?: boolean;
+};
+export type WatchEvent = {
+  id: string;
+  watcher_id: string;
+  watcher_name: string | null;
+  kind: "changed" | "price" | "keyword" | "paused";
+  summary: string;
+  value: string | null;
+  seen: boolean;
+  created_at: string;
+};
 export type AttachmentRef = { id: string; name: string; kind: string };
 export type Source = {
   n: number;
@@ -528,6 +567,14 @@ export const api = {
   actions: (status = "pending") => request<PendingAction[]>("GET", `/api/actions?status=${status}`),
   approveAction: (id: string) => request<PendingAction>("POST", `/api/actions/${id}/approve`),
   denyAction: (id: string) => request<PendingAction>("POST", `/api/actions/${id}/deny`),
+  watchers: () => request<Watcher[]>("GET", "/api/watchers"),
+  createWatcher: (body: WatcherBody) => request<Watcher>("POST", "/api/watchers", body),
+  editWatcher: (id: string, body: WatcherBody) => request<Watcher>("PATCH", `/api/watchers/${id}`, body),
+  deleteWatcher: (id: string) => request<void>("DELETE", `/api/watchers/${id}`),
+  checkWatcher: (id: string) => request<Watcher>("POST", `/api/watchers/${id}/check`),
+  watchEvents: (unseen = false) => request<WatchEvent[]>("GET", `/api/watch-events${unseen ? "?unseen=true" : ""}`),
+  markWatchEventsSeen: (watcher?: string) =>
+    request<void>("POST", "/api/watch-events/seen", watcher ? { watcher } : {}),
   graph: () => request<GraphOverview>("GET", "/api/graph"),
   addGraphEntity: (body: { name: string; kind: GraphKind; description?: string }) =>
     request<GraphEntity>("POST", "/api/graph/entities", body),

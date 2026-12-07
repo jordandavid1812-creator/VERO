@@ -181,6 +181,12 @@ export const IconClock = (p: P) => (
     <path d="M12 7.5V12l3 2" />
   </Svg>
 );
+export const IconEye = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </Svg>
+);
 export const IconLayers = (p: P) => (
   <Svg {...p}>
     <path d="M12 3l9 5-9 5-9-5z" />

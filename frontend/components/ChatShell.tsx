@@ -38,6 +38,7 @@ import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import GraphPanel from "./GraphPanel";
 import TasksPanel from "./TasksPanel";
+import WatchersPanel from "./WatchersPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import ShareDialog from "./ShareDialog";
@@ -53,6 +54,7 @@ import {
   IconBranch,
   IconChevron,
   IconClock,
+  IconEye,
   IconGraph,
   IconLayers,
   IconRefresh,
@@ -296,6 +298,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [watchersOpen, setWatchersOpen] = useState(false);
+  // Things watchers noticed that haven't been read yet (the sidebar badge).
+  const [watchNews, setWatchNews] = useState(0);
   // Actions scheduled tasks asked to take, waiting for approval (the sidebar badge).
   const [actionsWaiting, setActionsWaiting] = useState(0);
   // Knowledge-graph suggestions waiting for review (the sidebar badge).
@@ -370,6 +375,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       // Optional, like memory.
     }
   }, []);
+  const loadWatchNews = useCallback(async () => {
+    try {
+      setWatchNews((await api.watchEvents(true)).length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
   const loadSkills = useCallback(async () => {
     try {
       const list = await api.skills();
@@ -386,12 +398,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         setModels(m.models);
         setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions(), loadWatchNews()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph, loadActions]);
+  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph, loadActions, loadWatchNews]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -1020,6 +1032,25 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
               >
                 {actionsWaiting}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setWatchersOpen(true);
+            }}
+            aria-label={watchNews ? `Watchers, ${watchNews} new` : "Watchers"}
+            className={navBtn}
+          >
+            <IconEye className="h-4.5 w-4.5 text-emerald-300" />
+            Watchers
+            {watchNews > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {watchNews}
               </span>
             )}
           </button>
@@ -1753,6 +1784,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       )}
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
       {graphOpen && <GraphPanel onClose={() => setGraphOpen(false)} onChanged={() => void loadGraph()} />}
+      {watchersOpen && (
+        <WatchersPanel
+          onClose={() => {
+            setWatchersOpen(false);
+            void loadWatchNews();
+          }}
+          onChanged={() => void loadWatchNews()}
+        />
+      )}
       {tasksOpen && (
         <TasksPanel
           onClose={() => {

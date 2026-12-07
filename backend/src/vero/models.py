@@ -433,6 +433,55 @@ class ScheduledTask(Base):
     )
 
 
+class Watcher(Base):
+    """A web page Vero checks on a timer: for any change, a price below a threshold, or a
+    keyword appearing. Pages are compared as text; no model ever reads them."""
+
+    __tablename__ = "watchers"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    url: Mapped[str] = mapped_column(String(2048))
+    kind: Mapped[str] = mapped_column(String(16))  # change | price | keyword
+    threshold: Mapped[float | None] = mapped_column(Float, nullable=True)  # price: below this
+    keyword: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    near: Mapped[str | None] = mapped_column(String(200), nullable=True)  # price: text by it
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_check_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_value: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)  # page text, capped
+    last_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # ok | error
+    last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)  # failed checks in a row
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class WatchEvent(Base):
+    """Something a watcher noticed (or that it stopped), for the user to read."""
+
+    __tablename__ = "watch_events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    watcher_id: Mapped[str] = mapped_column(
+        ForeignKey("watchers.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # changed | price | keyword | paused
+    summary: Mapped[str] = mapped_column(Text)
+    value: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    seen: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class TaskRun(Base):
     """One run of a scheduled task (each retry is its own row)."""
 
