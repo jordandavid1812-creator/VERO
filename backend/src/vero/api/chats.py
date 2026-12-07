@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -19,7 +20,7 @@ from vero.api.schemas import (
     SearchHitOut,
     SendIn,
 )
-from vero.models import Conversation, Document, Message, Preset, User
+from vero.models import Conversation, Message, Preset, User, utcnow
 from vero.providers.registry import UnknownModelError
 from vero.services.chat import (
     AttachmentError,
@@ -28,7 +29,7 @@ from vero.services.chat import (
     get_owned_conversation,
 )
 from vero.services.search import search_chats
-from vero.services.transcripts import purge_conversation
+from vero.services.temporary import erase_conversation
 
 router = APIRouter(prefix="/api", tags=["chats"])
 
@@ -42,6 +43,8 @@ def _chat_out(c: Conversation) -> ChatOut:
         total_cost_usd=round(c.total_cost_usd or 0.0, 6),
         created_at=c.created_at,
         updated_at=c.updated_at,
+        temporary=bool(c.temporary),
+        expires_at=c.expires_at,
     )
 
 
@@ -69,7 +72,7 @@ def list_chats(
 ) -> list[ChatOut]:
     rows = db.scalars(
         select(Conversation)
-        .where(Conversation.user_id == user.id)
+        .where(Conversation.user_id == user.id, Conversation.temporary.is_(False))
         .order_by(Conversation.updated_at.desc())
         .limit(limit)
     )
@@ -98,6 +101,10 @@ def create_chat(
             raise HTTPException(503, "No models configured")
         model = models[0].id
     conv = Conversation(user_id=user.id, model=model, preset_id=body.preset_id)
+    if body.temporary:
+        hours = request.app.state.settings.temporary_chat_hours
+        conv.temporary = True
+        conv.expires_at = utcnow() + timedelta(hours=hours)
     db.add(conv)
     db.commit()
     return _chat_out(conv)
@@ -166,13 +173,7 @@ def delete_chat(
     db: Session = Depends(get_db),
 ) -> None:
     conv = _owned(db, user, cid)
-    files = list(db.scalars(select(Document).where(Document.conversation_id == conv.id)))
-    request.app.state.knowledge.remove_files_for(files)
-    db.delete(conv)  # attached documents and their passages go by cascade
-    db.commit()
-    # Also erase the Agent SDK's on-disk transcripts for this chat.
-    settings = request.app.state.settings
-    purge_conversation(settings.claude_home, settings.claude_cwd, user.id, cid)
+    erase_conversation(db, request.app.state.settings, request.app.state.knowledge, conv)
 
 
 def _sse(event: dict[str, Any]) -> str:

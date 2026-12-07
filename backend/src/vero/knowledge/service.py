@@ -118,10 +118,15 @@ class KnowledgeService:
             kind = detect(filename, data)
         except UnsupportedFile as exc:
             raise UploadRejected(str(exc)) from None
-        if kind.kind == "image" and conversation_id is None:
-            raise UploadRejected("Images can be attached to a chat, not added to a knowledge base.")
-        if kind.kind == "image" and len(data) > 5_000_000:
-            raise UploadRejected("Images can be at most 5 MB.")
+        # Images in a knowledge base are read with OCR; in a chat the model sees them.
+        image_in_kb = kind.kind == "image" and conversation_id is None
+        if image_in_kb and not s.ocr_enabled:
+            raise UploadRejected(
+                "Images can be attached to a chat. Adding them to a knowledge base needs "
+                "text recognition, which is off on this server."
+            )
+        if kind.kind == "image" and not image_in_kb and len(data) > 5_000_000:
+            raise UploadRejected("Images attached to a chat can be at most 5 MB.")
         if self.used_bytes(db, user_id) + len(data) > s.user_storage_quota_bytes:
             raise UploadRejected("Your storage is full. Delete some files first.")
         key = secrets.token_hex(16)
@@ -142,7 +147,7 @@ class KnowledgeService:
             size_bytes=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
             storage_key=key,
-            status="ready" if kind.kind == "image" else "processing",
+            status="ready" if kind.kind == "image" and not image_in_kb else "processing",
             chars=0,
         )
         db.add(doc)
@@ -207,12 +212,17 @@ class KnowledgeService:
                 if doc is None or doc.status != "processing":
                     return
                 kind, path = doc.kind, self.path_for(doc)
+            s = self.settings
+            ocr = s.ocr_enabled and kind in ("pdf", "image")
             try:
                 result = await run_parser(
                     kind,
                     path,
-                    self.settings.max_document_chars,
-                    self.settings.parse_timeout_seconds,
+                    s.max_document_chars,
+                    max(s.parse_timeout_seconds, s.ocr_timeout_seconds)
+                    if ocr
+                    else s.parse_timeout_seconds,
+                    ocr=ocr,
                 )
                 passages = chunk_sections(result["sections"])
             except ParseError as exc:
@@ -291,7 +301,6 @@ class KnowledgeService:
                 select(Document.id).where(
                     Document.user_id == user_id,
                     Document.status == "ready",
-                    Document.kind != "image",
                     or_(*cond),
                 )
             )

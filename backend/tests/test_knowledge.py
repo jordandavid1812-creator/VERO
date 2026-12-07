@@ -255,7 +255,11 @@ def test_upload_process_search_and_delete(owner: TestClient, app: FastAPI) -> No
 def test_upload_limits_and_rejections(owner: TestClient, app: FastAPI) -> None:
     kid = new_kb(owner)
     assert upload(owner, kid, "evil.pdf", b"MZ not a pdf").status_code == 400
-    assert upload(owner, kid, "pic.png", PNG).status_code == 400  # images: chats only
+    # Images go into a knowledge base only when text recognition (OCR) is on.
+    app.state.settings.ocr = "off"
+    r = upload(owner, kid, "pic.png", PNG)
+    assert r.status_code == 400 and "text recognition" in r.json()["detail"]
+    app.state.settings.ocr = "auto"
     assert upload(owner, kid, "empty.txt", b"").status_code == 400
     app.state.settings.upload_max_bytes = 10_000
     assert upload(owner, kid, "big.txt", b"x" * 20_000).status_code == 413
@@ -499,3 +503,173 @@ def test_storage_endpoint(owner: TestClient) -> None:
     s = owner.get("/api/knowledge/storage").json()
     assert s["used_bytes"] == 0 and ".pdf" in s["accepted"] and s["vector_search"] is False
     assert json.dumps(s)
+
+
+# -- OCR: scanned PDFs and photos of documents -------------------------------------------
+def text_image(lines: list[str]) -> Any:
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("L", (1400, 120 + 100 * len(lines)), 255)
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=44)
+    for i, line in enumerate(lines):
+        draw.text((40, 60 + 100 * i), line, fill=0, font=font)
+    return img
+
+
+def scanned_pdf(pages: list[list[str]]) -> bytes:
+    """A PDF whose pages are only images (no text layer), like a scanner makes."""
+    imgs = [text_image(p) for p in pages]
+    buf = io.BytesIO()
+    imgs[0].save(buf, "PDF", save_all=True, append_images=imgs[1:], resolution=150)
+    return buf.getvalue()
+
+
+def png_bytes(lines: list[str]) -> bytes:
+    buf = io.BytesIO()
+    text_image(lines).save(buf, "PNG")
+    return buf.getvalue()
+
+
+ocr_installed = pytest.mark.skipif(
+    not __import__("vero.knowledge.ocr", fromlist=["ocr_available"]).ocr_available(),
+    reason="OCR package not installed",
+)
+
+
+@ocr_installed
+def test_scanned_pdf_is_read_with_ocr(tmp_path: Path) -> None:
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(scanned_pdf([["Invoice 4417 from Acme Plumbing"], ["Total due 312 EUR"]]))
+    with pytest.raises(ParseError, match="text recognition is off"):
+        parse_file("pdf", path, 100_000)
+    out = parse_file("pdf", path, 100_000, ocr=True)
+    assert out["pages"] == 2 and out["ocr_pages"] == 2
+    assert "Acme Plumbing" in out["sections"][0]["text"] and out["sections"][0]["page"] == 1
+    assert "312 EUR" in out["sections"][1]["text"] and out["sections"][1]["page"] == 2
+    # A PDF with real text is not OCR'd.
+    path.write_bytes(make_pdf(["Plain text page here"]))
+    assert parse_file("pdf", path, 100_000, ocr=True)["ocr_pages"] == 0
+
+
+@ocr_installed
+def test_ocr_refuses_decompression_bombs(tmp_path: Path) -> None:
+    from PIL import Image
+
+    big = tmp_path / "bomb.png"
+    Image.new("1", (20_000, 20_000)).save(big)  # tiny file, 400 million pixels
+    assert big.stat().st_size < 1_000_000
+    with pytest.raises(ParseError, match="could not be read"):
+        parse_file("image", big, 100_000, ocr=True)
+
+
+@ocr_installed
+def test_scans_and_photos_become_searchable(owner: TestClient, app: FastAPI) -> None:
+    kid = new_kb(owner)
+    r = upload(owner, kid, "scan.pdf", scanned_pdf([["Boiler serviced by Acme Plumbing"]]))
+    assert r.status_code == 201
+    r2 = upload(owner, kid, "receipt.png", png_bytes(["Receipt: lawnmower repair 85 EUR"]))
+    assert r2.status_code == 201 and r2.json()["status"] == "processing"
+    wait(owner)
+    docs = {d["name"]: d for d in owner.get(f"/api/knowledge/{kid}/documents").json()}
+    assert docs["scan.pdf"]["status"] == "ready", docs["scan.pdf"]["error"]
+    assert docs["receipt.png"]["status"] == "ready", docs["receipt.png"]["error"]
+    svc: KnowledgeService = app.state.knowledge
+    uid = owner.get("/api/account").json()["id"]
+    hits = owner.portal.call(lambda: svc.search(uid, "boiler plumbing"))  # type: ignore[attr-defined]
+    assert hits and hits[0].document_name == "scan.pdf" and hits[0].page == 1
+    hits = owner.portal.call(lambda: svc.search(uid, "lawnmower repair"))  # type: ignore[attr-defined]
+    assert hits and hits[0].document_name == "receipt.png" and "85 EUR" in hits[0].text
+    assert owner.get("/api/knowledge/storage").json()["ocr"] is True
+
+
+# -- chunked uploads (large files) -----------------------------------------------------
+def _start(c: TestClient, **body: Any) -> Any:
+    return c.post("/api/uploads", json=body)
+
+
+def test_chunked_upload_assembles_and_checks_every_step(owner: TestClient, app: FastAPI) -> None:
+    kid = new_kb(owner)
+    parts = [b"Chunked upload test. ", b"The garage code is not here, ", b"but the boat is blue."]
+    total = sum(map(len, parts))
+    r = _start(owner, name="notes.txt", size=total, knowledge_base_id=kid)
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+    assert r.json()["chunk_bytes"] == 8 * 1024 * 1024
+    # Chunks must arrive in order.
+    assert owner.put(f"/api/uploads/{sid}?offset=5", content=parts[1]).status_code == 409
+    off = 0
+    for p in parts[:2]:
+        r = owner.put(f"/api/uploads/{sid}?offset={off}", content=p)
+        assert r.status_code == 200, r.text
+        off = r.json()["received"]
+    # Finishing early is refused; the upload stays open so the rest can still arrive.
+    early = owner.post(f"/api/uploads/{sid}/complete")
+    assert early.status_code == 400 and "incomplete" in early.json()["detail"]
+    assert owner.put(f"/api/uploads/{sid}?offset={off}", content=parts[2]).status_code == 200
+    assert owner.delete(f"/api/uploads/{sid}").status_code == 204
+    assert owner.put(f"/api/uploads/{sid}?offset=0", content=parts[0]).status_code == 404
+
+    r = _start(owner, name="notes.txt", size=total, knowledge_base_id=kid)
+    sid = r.json()["id"]
+    off = 0
+    for p in parts:
+        off = owner.put(f"/api/uploads/{sid}?offset={off}", content=p).json()["received"]
+    # Another user can't see, feed or finish it.
+    make_user(app, "mallory")
+    mal = login(app, "mallory")
+    assert mal.post(f"/api/uploads/{sid}/complete").status_code == 404
+    assert mal.delete(f"/api/uploads/{sid}").status_code == 404
+    done = owner.post(f"/api/uploads/{sid}/complete")
+    assert done.status_code == 201, done.text
+    assert done.json()["size_bytes"] == total and done.json()["name"] == "notes.txt"
+    wait(owner)
+    doc = owner.get(f"/api/documents/{done.json()['id']}").json()
+    assert doc["status"] == "ready"
+    # No part files are left behind.
+    uid = owner.get("/api/account").json()["id"]
+    parts_dir = app.state.settings.uploads_dir / uid / ".parts"
+    assert not any(parts_dir.iterdir())
+
+
+def test_chunked_upload_limits(owner: TestClient, app: FastAPI) -> None:
+    kid = new_kb(owner)
+    s = app.state.settings
+    s.upload_max_bytes = 1_000_000
+    r = _start(owner, name="big.bin", size=2_000_000, knowledge_base_id=kid)
+    assert r.status_code == 413 and "at most 1 MB" in r.json()["detail"]
+    assert _start(owner, name="x.txt", size=10).status_code == 422  # no target
+    cid = new_chat(owner)
+    both = _start(owner, name="x.txt", size=10, knowledge_base_id=kid, conversation_id=cid)
+    assert both.status_code == 422
+    assert _start(owner, name="x.txt", size=10, knowledge_base_id="0" * 32).status_code == 404
+    # More data than declared.
+    sid = _start(owner, name="x.txt", size=4, knowledge_base_id=kid).json()["id"]
+    assert owner.put(f"/api/uploads/{sid}?offset=0", content=b"12345").status_code == 400
+    # Cancelling removes the part file.
+    uid = owner.get("/api/account").json()["id"]
+    assert owner.delete(f"/api/uploads/{sid}").status_code == 204
+    assert not any((s.uploads_dir / uid / ".parts").iterdir())
+    # Uploads in progress count against the storage quota, and there's a cap on them.
+    s.user_storage_quota_bytes = 1_500
+    assert _start(owner, name="a.txt", size=1_000, knowledge_base_id=kid).status_code == 201
+    r = _start(owner, name="b.txt", size=1_000, knowledge_base_id=kid)
+    assert r.status_code == 400 and "storage is full" in r.json()["detail"]
+    s.user_storage_quota_bytes = 10**9
+    for _ in range(3):
+        assert _start(owner, name="c.txt", size=10, knowledge_base_id=kid).status_code == 201
+    assert _start(owner, name="d.txt", size=10, knowledge_base_id=kid).status_code == 429
+
+
+def test_chunked_chat_attachment_uses_same_checks(owner: TestClient) -> None:
+    cid = new_chat(owner)
+    fake = b"MZ" + b"\x00" * 100  # an .exe renamed to .pdf
+    sid = _start(owner, name="x.pdf", size=len(fake), conversation_id=cid).json()["id"]
+    owner.put(f"/api/uploads/{sid}?offset=0", content=fake)
+    r = owner.post(f"/api/uploads/{sid}/complete")
+    assert r.status_code == 400 and "PDF" in r.json()["detail"]
+    sid = _start(owner, name="dot.png", size=len(PNG), conversation_id=cid).json()["id"]
+    owner.put(f"/api/uploads/{sid}?offset=0", content=PNG)
+    r = owner.post(f"/api/uploads/{sid}/complete")
+    assert r.status_code == 201 and r.json()["status"] == "ready"
+    assert r.json()["conversation_id"] == cid

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import secrets
 from collections.abc import AsyncIterator
@@ -25,6 +27,7 @@ from vero.config import Settings, get_settings
 from vero.db import Database
 from vero.knowledge.embeddings import embedder_for
 from vero.knowledge.service import KnowledgeService
+from vero.knowledge.uploads import UploadSessions
 from vero.migrate import upgrade_to_head
 from vero.models import User
 from vero.providers.registry import ProviderRegistry, build_registry
@@ -35,6 +38,24 @@ from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
 from vero.services.accounts import issue_setup_token
 from vero.services.chat import ChatService
+from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
+
+
+async def _sweep_temporary_chats(app: FastAPI) -> None:
+    """Erase expired temporary chats now and every SWEEP_SECONDS."""
+    log = logging.getLogger("vero")
+    while True:
+        try:
+            await asyncio.to_thread(
+                purge_expired_chats,
+                app.state.db,
+                app.state.settings,
+                app.state.knowledge,
+                frozenset(app.state.chat.busy_conversations()),
+            )
+        except Exception:
+            log.exception("temporary chat sweep failed")
+        await asyncio.sleep(SWEEP_SECONDS)
 
 
 def create_app(
@@ -55,7 +76,11 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Files whose processing was interrupted by a restart are picked up again.
         app.state.knowledge.resume_pending()
+        sweeper = asyncio.create_task(_sweep_temporary_chats(app))
         yield
+        sweeper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sweeper
         await app.state.chat.wait_for_background()
         await app.state.knowledge.wait_idle()
         db.engine.dispose()
@@ -72,6 +97,7 @@ def create_app(
     app.state.db = db
     app.state.registry = registry
     app.state.knowledge = KnowledgeService(db, settings, embedder_for(settings))
+    app.state.uploads = UploadSessions(settings.uploads_dir)
     app.state.chat = ChatService(db, registry, settings, knowledge=app.state.knowledge)
     app.state.secret_box = load_secret_box(settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.

@@ -203,6 +203,7 @@ class PresetOut(BaseModel):
 class ChatCreate(In):
     model: ModelId | None = None
     preset_id: ObjId | None = None
+    temporary: bool = False
 
 
 class ChatPatch(In):
@@ -219,6 +220,8 @@ class ChatOut(BaseModel):
     total_cost_usd: float
     created_at: datetime
     updated_at: datetime
+    temporary: bool = False
+    expires_at: datetime | None = None
 
 
 class MessageOut(BaseModel):
@@ -350,6 +353,25 @@ class StorageOut(BaseModel):
     upload_max_bytes: int
     accepted: list[str]
     vector_search: bool
+    # Scanned PDFs and images of documents can be read (OCR).
+    ocr: bool = False
+
+
+class UploadStartIn(In):
+    name: str = Field(min_length=1, max_length=1000)
+    size: int = Field(ge=1)
+    knowledge_base_id: ObjId | None = None
+    conversation_id: ObjId | None = None
+
+
+class UploadStartOut(BaseModel):
+    id: str
+    chunk_bytes: int
+
+
+class UploadProgressOut(BaseModel):
+    received: int
+    size: int
 
 
 # -- memory (M4) ------------------------------------------------------------------------

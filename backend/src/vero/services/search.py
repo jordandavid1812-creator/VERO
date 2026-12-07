@@ -46,7 +46,11 @@ def search_chats(
     like = f"%{raw.replace('%', '').replace('_', '')}%"
     for conv in db.scalars(
         select(Conversation)
-        .where(Conversation.user_id == user_id, Conversation.title.ilike(like))
+        .where(
+            Conversation.user_id == user_id,
+            Conversation.temporary.is_(False),
+            Conversation.title.ilike(like),
+        )
         .order_by(Conversation.updated_at.desc())
         .limit(limit)
     ):
@@ -64,6 +68,7 @@ def search_chats(
                 "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
                 "JOIN conversations c ON c.id = m.conversation_id "
                 "WHERE messages_fts MATCH :q AND m.user_id = :uid AND c.user_id = :uid "
+                "AND c.temporary = 0 "
                 "ORDER BY rank LIMIT :lim"
             ),
             {"q": q, "uid": user_id, "lim": limit},
@@ -79,7 +84,12 @@ def search_chats(
         for msg, title in db.execute(
             select(Message, Conversation.title)
             .join(Conversation, Conversation.id == Message.conversation_id)
-            .where(Message.user_id == user_id, Conversation.user_id == user_id, or_(*cond))
+            .where(
+                Message.user_id == user_id,
+                Conversation.user_id == user_id,
+                Conversation.temporary.is_(False),
+                or_(*cond),
+            )
             .limit(limit)
         ):
             if msg.conversation_id in seen:

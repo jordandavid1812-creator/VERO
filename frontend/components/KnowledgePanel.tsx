@@ -35,6 +35,7 @@ function Documents({ kb, storage, onChanged }: { kb: KnowledgeBase; storage: Sto
   const [docs, setDocs] = useState<Doc[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const load = useCallback(async () => setDocs(await api.documents(kb.id)), [kb.id]);
@@ -58,10 +59,11 @@ function Documents({ kb, storage, onChanged }: { kb: KnowledgeBase; storage: Sto
     const failures: string[] = [];
     for (const f of Array.from(files)) {
       try {
-        await uploadFile({ kbId: kb.id }, f);
+        await uploadFile({ kbId: kb.id }, f, (p) => setProgress(p));
       } catch (e) {
         failures.push(`${f.name}: ${errText(e)}`);
       }
+      setProgress(null);
     }
     setBusy(false);
     if (failures.length) setError(failures.join("\n"));
@@ -90,7 +92,7 @@ function Documents({ kb, storage, onChanged }: { kb: KnowledgeBase; storage: Sto
       >
         <p className="mb-2 text-zinc-600 dark:text-zinc-400">Drop files here, or</p>
         <button type="button" className={primary} disabled={busy} onClick={() => inputRef.current?.click()}>
-          {busy ? "Uploading…" : "Choose files"}
+          {busy ? `Uploading…${progress !== null ? ` ${Math.round(progress * 100)}%` : ""}` : "Choose files"}
         </button>
         <input
           ref={inputRef}
@@ -98,7 +100,9 @@ function Documents({ kb, storage, onChanged }: { kb: KnowledgeBase; storage: Sto
           multiple
           hidden
           aria-label="Upload documents"
-          accept={storage?.accepted.filter((x) => ![".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(x)).join(",")}
+          accept={storage?.accepted
+            .filter((x) => storage.ocr || ![".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(x))
+            .join(",")}
           onChange={(e) => {
             if (e.target.files?.length) void upload(e.target.files);
             e.target.value = "";
@@ -106,7 +110,9 @@ function Documents({ kb, storage, onChanged }: { kb: KnowledgeBase; storage: Sto
         />
         {storage && (
           <p className="mt-2 text-xs text-zinc-500">
-            PDF, Word, text, Markdown, HTML, CSV or JSON · up to {formatBytes(storage.upload_max_bytes)} each
+            PDF, Word, text, Markdown, HTML, CSV or JSON
+            {storage.ocr ? ", scanned PDFs and photos of documents" : ""} · up to{" "}
+            {formatBytes(storage.upload_max_bytes)} each
           </p>
         )}
       </div>

@@ -96,6 +96,12 @@ class Conversation(Base):
     total_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Temporary chat: no memory, hidden from the chat list and search, and erased at
+    # expires_at. Chosen when the chat is created; it can't be changed afterwards.
+    temporary: Mapped[bool] = mapped_column(Boolean, default=False)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
 
 class Message(Base):

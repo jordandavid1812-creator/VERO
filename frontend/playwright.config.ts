@@ -34,6 +34,8 @@ export default defineConfig({
         VERO_SETUP_TOKEN: SETUP_CODE,
         VERO_PUBLIC_ORIGIN: "http://localhost:3000",
         VERO_LOGIN_MAX_ATTEMPTS: "50",
+        // Set on the API only: the web app streams uploads, so no rebuild is needed.
+        VERO_UPLOAD_MAX_BYTES: "40000000",
       },
     },
     {

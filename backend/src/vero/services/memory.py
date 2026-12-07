@@ -15,13 +15,14 @@ Rules (see SECURITY.md, T6):
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from vero.config import Settings
-from vero.models import Memory, utcnow
+from vero.models import Memory, Message, utcnow
 from vero.security.redact import redact
 from vero.services.audit import audit
 
@@ -102,12 +103,20 @@ def _luhn(digits: str) -> bool:
 
 
 def normalize(text: str) -> str:
+    # NFKC folds look-alike forms (full-width letters, ligatures, styled maths letters)
+    # into plain ones, so full-width "ignore" is checked as "ignore".
+    text = unicodedata.normalize("NFKC", text)
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.strip().splitlines()]
     return "\n".join(ln for ln in lines if ln)
 
 
 def check_text(text: str) -> str:
     """Shape and secret checks that apply to every memory. Returns the normalized text."""
+    # Invisible and direction-changing characters (zero-width spaces, joiners, bidi
+    # overrides, tag characters) can hide words from the checks below and from the
+    # person reviewing the suggestion.
+    if any(unicodedata.category(c) == "Cf" for c in text):
+        raise MemoryRejected("A memory can't contain invisible or formatting characters.")
     clean = normalize(text)
     if not clean:
         raise MemoryRejected("A memory can't be empty.")
@@ -143,6 +152,117 @@ def check_proposal(text: str) -> str:
                 "assistant, links with parameters, markup or tool names."
             )
     return clean
+
+
+# -- grounding: is the suggestion something the user actually said? --------------------
+_STOP = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "are",
+        "but",
+        "not",
+        "you",
+        "your",
+        "yours",
+        "with",
+        "that",
+        "this",
+        "from",
+        "have",
+        "has",
+        "had",
+        "was",
+        "were",
+        "will",
+        "would",
+        "can",
+        "could",
+        "should",
+        "they",
+        "them",
+        "their",
+        "there",
+        "here",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "how",
+        "why",
+        "all",
+        "any",
+        "its",
+        "it's",
+        "into",
+        "onto",
+        "about",
+        "also",
+        "just",
+        "very",
+        "more",
+        "most",
+        "some",
+        "such",
+        "than",
+        "then",
+        "too",
+        "only",
+        "own",
+        "same",
+        "other",
+        "user",
+        "users",
+        "user's",
+        "likes",
+        "like",
+        "prefers",
+        "prefer",
+        "wants",
+        "want",
+        "is",
+        "am",
+        "be",
+        "been",
+        "being",
+        "does",
+        "did",
+        "doing",
+        "my",
+        "me",
+        "mine",
+        "our",
+        "ours",
+    ]
+)
+GROUNDING_MIN = 0.5
+
+
+def _content_words(text: str) -> list[str]:
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
+    # Numbers are left out: "save the number from that receipt" legitimately brings in
+    # digits the user never typed. The words around them still have to match.
+    return [w for w in words if len(w) >= 3 and not w.isdigit() and w not in _STOP]
+
+
+def _same_word(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if len(a) < 4 or len(b) < 4:
+        return False
+    return a[:4] == b[:4]  # prefer / prefers / preferred, spell / spelling
+
+
+def grounding(text: str, said: list[str]) -> float:
+    """Share of the suggestion's content words found in what the user wrote."""
+    words = _content_words(text)
+    if not words:
+        return 1.0
+    vocab = {w for s in said for w in _content_words(s)}
+    hits = sum(1 for w in words if any(_same_word(w, v) for v in vocab))
+    return hits / len(words)
 
 
 def _key(text: str) -> str:
@@ -215,6 +335,24 @@ def propose_memory(
     """The model suggests a memory: stored as pending for the user to review."""
     try:
         clean = check_proposal(text)
+        if flagged and conversation_id:
+            # Outside content was read in this reply. Only suggestions made of the user's
+            # own words get through: injected text rarely reuses what the user typed.
+            said = list(
+                db.scalars(
+                    select(Message.content).where(
+                        Message.conversation_id == conversation_id,
+                        Message.user_id == user_id,
+                        Message.role == "user",
+                    )
+                )
+            )
+            if grounding(clean, said) < GROUNDING_MIN:
+                raise MemoryRejected(
+                    "Not saved: after reading a web page or document, you can only suggest "
+                    "things the user said in this chat, in their words. If the user wants "
+                    "this remembered, they can add it themselves in the Memory panel."
+                )
     except MemoryRejected as exc:
         audit(
             db,

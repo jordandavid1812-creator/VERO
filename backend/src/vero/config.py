@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     # Characters of saved memories put into each conversation (newest first); the rest
     # are reachable through memory_search.
     memory_prompt_chars: int = Field(default=6_000, ge=500, le=50_000)
+    # Temporary chats (no memory, not in history) are erased this long after they start.
+    temporary_chat_hours: float = Field(default=24.0, gt=0, le=24 * 30)
 
     # -- knowledge (M3) ----------------------------------------------------------------
     upload_max_bytes: int = Field(default=25_000_000, ge=10_000, le=200_000_000)
@@ -121,6 +123,11 @@ class Settings(BaseSettings):
     # Attached files up to this many characters (in total) go straight into the
     # message; larger ones are searched with knowledge_search instead.
     inline_attachment_chars: int = Field(default=60_000, ge=0, le=500_000)
+    # Text recognition for scanned PDFs and photos of documents (local, RapidOCR).
+    # "auto": on when the OCR package is installed (it is, by default); "off": never.
+    ocr: Literal["auto", "off"] = "auto"
+    # Time limit for reading one file when OCR may be needed (scans are slow).
+    ocr_timeout_seconds: float = Field(default=600.0, gt=0, le=7200)
     # Optional vector search. "none" = keyword (BM25) search only. "openai_compat"
     # works with any /v1/embeddings endpoint (OpenAI, Voyage, Ollama, LM Studio...).
     embedding_provider: Literal["none", "openai_compat"] = "none"
@@ -164,6 +171,12 @@ class Settings(BaseSettings):
     @property
     def uploads_dir(self) -> Path:
         return (self.data_dir / "uploads").resolve()
+
+    @property
+    def ocr_enabled(self) -> bool:
+        from vero.knowledge.ocr import ocr_available
+
+        return self.ocr == "auto" and ocr_available()
 
     @property
     def embeddings_enabled(self) -> bool:

@@ -17,9 +17,18 @@ from vero.api.schemas import (
     KnowledgeBasePatch,
     ObjId,
     StorageOut,
+    UploadProgressOut,
+    UploadStartIn,
+    UploadStartOut,
 )
 from vero.knowledge.detect import ACCEPTED
 from vero.knowledge.service import KnowledgeService, UploadRejected
+from vero.knowledge.uploads import (
+    CHUNK_BYTES,
+    UploadSession,
+    UploadSessionError,
+    UploadSessions,
+)
 from vero.models import Chunk, Document, KnowledgeBase, User
 from vero.services.audit import audit
 from vero.services.chat import ConversationNotFoundError, get_owned_conversation
@@ -100,6 +109,7 @@ def storage(
         upload_max_bytes=s.upload_max_bytes,
         accepted=ACCEPTED,
         vector_search=s.embeddings_enabled,
+        ocr=s.ocr_enabled,
     )
 
 
@@ -170,6 +180,52 @@ def list_docs(
     return [_doc_out(d) for d in docs]
 
 
+def _finish_upload(
+    request: Request,
+    db: Session,
+    user: User,
+    name: str,
+    data: bytes,
+    *,
+    knowledge_base_id: str | None = None,
+    conversation_id: str | None = None,
+) -> DocumentOut:
+    """Store an upload (one request or assembled chunks) and start reading it."""
+    svc = _svc(request)
+    try:
+        doc = svc.store_upload(
+            db,
+            user.id,
+            _filename(name),
+            data,
+            knowledge_base_id=knowledge_base_id,
+            conversation_id=conversation_id,
+        )
+    except UploadRejected as exc:
+        raise HTTPException(400, str(exc)) from None
+    if knowledge_base_id:
+        audit(
+            db, user.id, "knowledge.uploaded", document=doc.id, kind=doc.kind, size=doc.size_bytes
+        )
+        db.commit()
+    if doc.status == "processing":
+        svc.schedule(doc.id)
+    return _doc_out(doc)
+
+
+def _owned_chat_with_room(db: Session, user: User, cid: str) -> str:
+    try:
+        conv = get_owned_conversation(db, user.id, cid)
+    except ConversationNotFoundError:
+        raise HTTPException(404, "Chat not found") from None
+    count = db.scalar(
+        select(func.count()).select_from(Document).where(Document.conversation_id == conv.id)
+    )
+    if (count or 0) >= MAX_DOCS_PER_CHAT:
+        raise HTTPException(400, f"At most {MAX_DOCS_PER_CHAT} files per chat")
+    return conv.id
+
+
 @router.post("/knowledge/{kid}/documents", response_model=DocumentOut, status_code=201)
 async def upload_doc(
     kid: ObjId,
@@ -180,15 +236,7 @@ async def upload_doc(
 ) -> DocumentOut:
     kb = _owned_kb(db, user, kid)
     data = await _read_body(request, request.app.state.settings.upload_max_bytes)
-    svc = _svc(request)
-    try:
-        doc = svc.store_upload(db, user.id, _filename(name), data, knowledge_base_id=kb.id)
-    except UploadRejected as exc:
-        raise HTTPException(400, str(exc)) from None
-    audit(db, user.id, "knowledge.uploaded", document=doc.id, kind=doc.kind, size=doc.size_bytes)
-    db.commit()
-    svc.schedule(doc.id)
-    return _doc_out(doc)
+    return _finish_upload(request, db, user, name, data, knowledge_base_id=kb.id)
 
 
 @router.post("/chats/{cid}/attachments", response_model=DocumentOut, status_code=201)
@@ -199,24 +247,99 @@ async def attach(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
-    try:
-        conv = get_owned_conversation(db, user.id, cid)
-    except ConversationNotFoundError:
-        raise HTTPException(404, "Chat not found") from None
-    count = db.scalar(
-        select(func.count()).select_from(Document).where(Document.conversation_id == conv.id)
-    )
-    if (count or 0) >= MAX_DOCS_PER_CHAT:
-        raise HTTPException(400, f"At most {MAX_DOCS_PER_CHAT} files per chat")
+    conv_id = _owned_chat_with_room(db, user, cid)
     data = await _read_body(request, request.app.state.settings.upload_max_bytes)
-    svc = _svc(request)
+    return _finish_upload(request, db, user, name, data, conversation_id=conv_id)
+
+
+# -- chunked uploads (large files; see knowledge/uploads.py) ------------------------------
+def _sessions(request: Request) -> UploadSessions:
+    sessions: UploadSessions = request.app.state.uploads
+    return sessions
+
+
+def _session(request: Request, user: User, sid: str) -> UploadSession:
     try:
-        doc = svc.store_upload(db, user.id, _filename(name), data, conversation_id=conv.id)
-    except UploadRejected as exc:
-        raise HTTPException(400, str(exc)) from None
-    if doc.status == "processing":
-        svc.schedule(doc.id)
-    return _doc_out(doc)
+        return _sessions(request).get(user.id, sid)
+    except UploadSessionError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
+@router.post("/uploads", response_model=UploadStartOut, status_code=201)
+def start_upload(
+    body: UploadStartIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> UploadStartOut:
+    s = request.app.state.settings
+    if (body.knowledge_base_id is None) == (body.conversation_id is None):
+        raise HTTPException(422, "Give exactly one of knowledge_base_id or conversation_id")
+    kb_id = _owned_kb(db, user, body.knowledge_base_id).id if body.knowledge_base_id else None
+    conv_id = (
+        _owned_chat_with_room(db, user, body.conversation_id) if body.conversation_id else None
+    )
+    name = _filename(body.name)
+    if body.size > s.upload_max_bytes:
+        raise HTTPException(413, f"Files can be at most {s.upload_max_bytes // 1_000_000} MB.")
+    svc, sessions = _svc(request), _sessions(request)
+    used = svc.used_bytes(db, user.id) + sessions.pending_bytes(user.id)
+    if used + body.size > s.user_storage_quota_bytes:
+        raise HTTPException(400, "Your storage is full. Delete some files first.")
+    try:
+        sess = sessions.start(
+            svc.user_dir(user.id),
+            user.id,
+            name,
+            body.size,
+            knowledge_base_id=kb_id,
+            conversation_id=conv_id,
+        )
+    except UploadSessionError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return UploadStartOut(id=sess.id, chunk_bytes=CHUNK_BYTES)
+
+
+@router.put("/uploads/{sid}", response_model=UploadProgressOut)
+async def upload_chunk(
+    sid: ObjId,
+    request: Request,
+    offset: int = Query(ge=0),
+    user: User = Depends(current_user),
+) -> UploadProgressOut:
+    sess = _session(request, user, sid)
+    data = await _read_body(request, CHUNK_BYTES)
+    try:
+        received = await _sessions(request).append(sess, offset, data)
+    except UploadSessionError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return UploadProgressOut(received=received, size=sess.size)
+
+
+@router.post("/uploads/{sid}/complete", response_model=DocumentOut, status_code=201)
+async def complete_upload(
+    sid: ObjId,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> DocumentOut:
+    sess = _session(request, user, sid)
+    try:
+        data = await _sessions(request).take(sess)
+    except UploadSessionError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    # The target may have been deleted meanwhile; check ownership again.
+    if sess.knowledge_base_id:
+        kb_id = _owned_kb(db, user, sess.knowledge_base_id).id
+        return _finish_upload(request, db, user, sess.name, data, knowledge_base_id=kb_id)
+    assert sess.conversation_id is not None
+    conv_id = _owned_chat_with_room(db, user, sess.conversation_id)
+    return _finish_upload(request, db, user, sess.name, data, conversation_id=conv_id)
+
+
+@router.delete("/uploads/{sid}", status_code=204)
+def cancel_upload(sid: ObjId, request: Request, user: User = Depends(current_user)) -> None:
+    _sessions(request).discard(_session(request, user, sid).id)
 
 
 @router.get("/documents/{did}", response_model=DocumentOut)

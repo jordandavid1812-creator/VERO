@@ -194,7 +194,12 @@ class ChatService:
                     preset_kbs = list(preset.knowledge or [])
             docs = self._attachments(db, user_id, conv.id, attachment_ids or [])
             user = db.get(User, user_id)
-            memory_on = self.settings.enable_memory and bool(user and user.memory_enabled)
+            # Temporary chats neither use nor suggest memories.
+            memory_on = (
+                self.settings.enable_memory
+                and bool(user and user.memory_enabled)
+                and not conv.temporary
+            )
             runtime = None
             if getattr(provider, "supports_tools", False):
                 runtime = self._runtime(
@@ -261,7 +266,9 @@ class ChatService:
                 "provider": provider,
                 "is_first_turn": not prior,
                 "user_content": content,
-                "needs_title": not conv.title_generated and conv.id not in self._titles_pending,
+                "needs_title": not conv.temporary
+                and not conv.title_generated
+                and conv.id not in self._titles_pending,
                 "request": ChatRequest(
                     model=local_model,
                     system_prompt=system_prompt,
@@ -588,6 +595,10 @@ class ChatService:
             if cost:
                 conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
             db.commit()
+
+    def busy_conversations(self) -> set[str]:
+        """Chats with a reply in progress (not to be deleted mid-stream)."""
+        return set(self._busy)
 
     async def wait_for_background(self) -> None:
         if self._tasks:

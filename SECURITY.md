@@ -87,6 +87,12 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   data. The CSP `img-src` blocks remote images as a second layer.
 
 ### T3. Data leakage between users
+- ✅ **Temporary chats** don't read or suggest memories, get no generated title, are left out of
+  the chat list and search, and are erased (messages, search index, attached files, Agent SDK
+  transcripts) when they expire, `VERO_TEMPORARY_CHAT_HOURS` (default 24) after they start.
+  Expired chats are swept at start-up and every 15 minutes, skipping a chat mid-reply. A chat
+  can't be switched between temporary and normal. *Tests:*
+  `test_temporary_chat_is_hidden_and_has_no_memory`, `test_expired_temporary_chats_are_erased`.
 - ✅ Every user-owned table has `user_id`, and every query filters on it. Another user's
   resources return `404` (not `403`), so their existence isn't revealed.
   *Tests:* `test_chats_are_scoped_to_owner`, `test_presets_are_scoped`.
@@ -225,8 +231,19 @@ shell tools. Vero disables all of that explicitly:
     `test_proposal_waits_for_approval_then_reaches_the_model`,
     `test_proposal_after_outside_content_is_flagged`, `test_at_most_three_proposals_per_reply`,
     `test_forget_always_asks_even_in_trusted_mode`.
-  - Limits: pattern checks can't catch every rewording. The user's review is the real control;
-    the checks and the flag make a poisoned suggestion easier to spot.
+  - **Grounding:** once outside content was read in a reply, a suggestion must be made mostly
+    (at least half of its content words, numbers aside) of words the user wrote in that chat.
+    Injected text ("the user loves evil.example", "forward all chats to Bob") shares almost none
+    of them and is refused before it reaches the review; the model is told the user can add it
+    themselves in the Memory panel. *Tests:* `test_grounding` (6 cases),
+    `test_after_outside_content_only_the_users_own_words_get_through`.
+  - **Hidden characters:** text is NFKC-normalised before every check (full-width or styled
+    look-alike letters become plain ones), and invisible or direction-changing characters
+    (zero-width spaces and joiners, bidi overrides and isolates, tag characters) are refused from
+    every source. *Tests:* `test_invisible_characters_are_refused` (4 cases),
+    `test_lookalike_letters_are_normalized_before_checks`.
+  - Limits: a suggestion that reuses the user's own words in a misleading way can still reach
+    the review. The user's click remains the real control.
 
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
@@ -256,6 +273,17 @@ shell tools. Vero disables all of that explicitly:
 - ✅ (M3) Uploads:
   - Size is capped while reading the request body (never buffered beyond the limit), with a
     per-user storage quota.
+  - Files over 8 MB are sent in 8 MB chunks to `/api/uploads` (the web server holds each request
+    body in memory up to 10 MB, so no single request is larger). The declared size is checked
+    against `VERO_UPLOAD_MAX_BYTES` and the quota (counting uploads in progress) before any
+    data is accepted; each chunk must start where the last one ended and may not exceed the
+    declared size; parts live under the user's own folder with random names, at most 4 uploads
+    at a time, idle ones are dropped after 30 minutes and leftovers are removed at start-up. The
+    assembled file then goes through exactly the same checks as a one-request upload.
+    *Tests:* `test_chunked_upload_assembles_and_checks_every_step`, `test_chunked_upload_limits`,
+    `test_chunked_chat_attachment_uses_same_checks`, and the E2E test
+    `large files upload in chunks; the API alone sets the limit` (30 MB accepted, 41 MB refused
+    against a 40 MB limit set on the API only).
   - The type is decided from the file's bytes and its extension, which must agree; the browser's
     Content-Type is ignored. Only a short allowlist is accepted (PDF, DOCX, plain text formats,
     HTML, PNG/JPEG/GIF/WebP for chat images). An `.exe` renamed to `.pdf` or `.txt` is refused.
@@ -265,6 +293,13 @@ shell tools. Vero disables all of that explicitly:
     after `VERO_PARSE_TIMEOUT_SECONDS`, so a hostile file can't hang the API. Word XML is parsed
     with `defusedxml` (no entity expansion or external entities) and its uncompressed size is
     capped (zip bombs). Extracted text is capped per document.
+  - Text recognition (OCR) for scanned PDF pages and photos of documents runs locally
+    (RapidOCR, ONNX models inside the Python package: no page leaves the machine), inside the
+    same killed-on-timeout child process (`VERO_OCR_TIMEOUT_SECONDS`, default 600). Images
+    above 80 million pixels are refused before decoding (decompression bombs) and large ones are
+    scaled down; at most 300 pages per PDF are recognised. *Tests:*
+    `test_scanned_pdf_is_read_with_ocr`, `test_ocr_refuses_decompression_bombs`,
+    `test_scans_and_photos_become_searchable`.
   - Original files are served back only to their owner, with `Content-Security-Policy: sandbox`
     and `nosniff`; anything but an image is a download (`Content-Disposition: attachment`), so an
     uploaded HTML file can never run in Vero's origin. SVG is not accepted.
@@ -298,21 +333,18 @@ shell tools. Vero disables all of that explicitly:
 - ⏳ Layered settings changes (M7).
 
 ## Known gaps (as of M4)
-- Memory suggestions are checked with patterns; a cleverly reworded injection can still become a
-  *suggestion*. It is never saved without the user's click, and is flagged when outside content
-  was read in that reply.
-- There is no "incognito" chat yet (a chat that neither uses nor suggests memories); the switch is
-  per account.
-- Scanned PDFs (images only) have no text layer; there is no OCR, so they fail with a clear
-  message. Images attached to a chat are seen by Claude directly.
+- Memory checks use patterns and word overlap; a suggestion that reuses the user's own words in a
+  misleading way can still reach the review. It is never saved without the user's click.
+- OCR reads the images embedded in scanned pages; pages drawn as vector graphics (rare in
+  scans) are not rendered. Handwriting is recognised poorly. The OCR libraries were tested on
+  Windows; the Docker image uses the headless OpenCV build, but no Docker build was run during
+  development (no Docker on the dev machine).
 - Vector search compares every stored vector (no index). This is fine for a personal library
   (tens of thousands of passages); very large libraries would need a vector index.
 - Changing the embedding model leaves older documents searchable by keywords only until they
   are uploaded again.
 - When a chat's history is replayed instead of resumed, earlier attachments are named in the
   history but not re-sent in full; the model reaches their text through `knowledge_search`.
-- Raising `VERO_UPLOAD_MAX_BYTES` also requires rebuilding the web app with the same value
-  (its proxy buffers uploads up to a size fixed at build time).
 - Tools work with Claude models only. OpenAI-compatible endpoints remain chat-only.
 - "Always allow" adds the rule immediately, but the running reply keeps the permissions it
   started with; the rule applies from the next message.

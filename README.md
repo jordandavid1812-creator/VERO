@@ -85,12 +85,16 @@ vero/
 | UI | Follows new output only while you're at the bottom ("Jump to latest"), copy reply / copy code, starter prompts | ✅ M2 |
 | UI | Screen-reader announcements for finished replies and approvals; shortcuts: Ctrl/Cmd+Shift+O new chat, Ctrl/Cmd+K search, / focus message, Esc stop | ✅ M2 |
 | Knowledge | Knowledge bases: upload PDF, Word, text, Markdown, HTML, CSV, JSON (drag and drop) | ✅ M3 |
+| Knowledge | Scanned PDFs and photos of documents are read with local text recognition (OCR) | ✅ M4 |
+| Knowledge | Large files upload in chunks; the size limit is an API setting (no web rebuild) | ✅ M4 |
 | Knowledge | Search: BM25 keyword search, plus vector search merged by rank fusion when an embedding service is configured | ✅ M3 |
 | Knowledge | Answers cite passages as [S1], [S2]; click a source to read the exact passage (with page number for PDFs) | ✅ M3 |
 | Chat | Attach files and images to a message: small files go straight to the model, large ones are searched; images are seen by Claude | ✅ M3 |
 | Memory | Vero suggests things to remember; nothing is saved until you click Save (or edit first) | ✅ M4 |
 | Memory | Memory panel: review suggestions, add, edit, delete, forget everything, switch memory off | ✅ M4 |
 | Memory | Saved memories are used in every chat; secrets and instruction-like suggestions are refused | ✅ M4 |
+| Memory | After reading a web page or document, only suggestions in your own words get through | ✅ M4 |
+| Chat | Temporary chats: no memory, not in history or search, erased after a day | ✅ M4 |
 | Context | Auto-compaction, session fork from any message | ⏳ M5 |
 | Extensibility | External MCP servers, hooks, skills | ⏳ M6 |
 | Settings | Layered settings with provenance in the UI | ⏳ M7 |
@@ -119,7 +123,10 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_APPROVAL_TIMEOUT_SECONDS` | `300` | An unanswered approval is treated as Deny |
 | `VERO_ENABLE_SUBAGENTS` | `true` | Offer the researcher and planner helpers |
 | `VERO_ENABLE_FILE_TOOLS` | `false` | Per-user workspace in `data/workspace/<user>`; writes always ask |
-| `VERO_UPLOAD_MAX_BYTES` | `25000000` | Largest upload. Also read when building the web app (its proxy buffers uploads) |
+| `VERO_UPLOAD_MAX_BYTES` | `25000000` | Largest upload (API setting only; big files are sent in chunks) |
+| `VERO_OCR` | `auto` | Text recognition for scanned PDFs and photos of documents (`off` to disable) |
+| `VERO_OCR_TIMEOUT_SECONDS` | `600` | Time limit for reading one file when OCR may be needed |
+| `VERO_TEMPORARY_CHAT_HOURS` | `24` | Temporary chats are erased this long after they start |
 | `VERO_USER_STORAGE_QUOTA_BYTES` | `1000000000` | Upload storage per user |
 | `VERO_PARSE_TIMEOUT_SECONDS` | `60` | Files are read in a separate process that is killed after this |
 | `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |

@@ -2,8 +2,9 @@
 (see run_parser): a malformed or hostile PDF/DOCX can hang or exhaust a parser, and
 that must not take the API down with it.
 
-Run as: python -I -m vero.knowledge.parse <kind> <path> <max_chars>
-Prints JSON: {"sections": [{"text": str, "page": int | null}], "pages": int | null}
+Run as: python -I -m vero.knowledge.parse <kind> <path> <max_chars> [ocr: 0|1]
+Prints JSON: {"sections": [{"text": str, "page": int | null}], "pages": int | null,
+"truncated": bool, "ocr_pages": int}
 """
 
 from __future__ import annotations
@@ -18,6 +19,11 @@ from pathlib import Path
 from typing import Any
 
 MAX_PDF_PAGES = 3000
+# Pages with less text than this are treated as scanned and read with OCR.
+SCANNED_PAGE_CHARS = 25
+MAX_OCR_PAGES = 300
+# Images smaller than this (logos, rules, specks) are skipped on scanned pages.
+MIN_OCR_IMAGE_SIDE = 100
 # Uncompressed size limit for the DOCX body: guards against zip bombs.
 MAX_DOCX_XML_BYTES = 60_000_000
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -42,7 +48,28 @@ def decode_text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def parse_pdf(path: Path) -> tuple[list[Section], int]:
+def _ocr_page(page: Any) -> str:
+    from vero.knowledge.ocr import ocr_pil
+
+    texts = []
+    try:
+        images = list(page.images)
+    except Exception:
+        return ""
+    for im in images:
+        try:
+            pil = im.image
+            if pil is None or min(pil.size) < MIN_OCR_IMAGE_SIDE:
+                continue
+            text = ocr_pil(pil)
+        except Exception:  # noqa: S112 - an undecodable image must not sink the page
+            continue
+        if text.strip():
+            texts.append(text)
+    return "\n\n".join(texts)
+
+
+def parse_pdf(path: Path, ocr: bool = False) -> tuple[list[Section], int, int]:
     from pypdf import PdfReader
 
     reader = PdfReader(str(path))
@@ -57,16 +84,26 @@ def parse_pdf(path: Path) -> tuple[list[Section], int]:
     if n > MAX_PDF_PAGES:
         raise ParseError(f"This PDF has more than {MAX_PDF_PAGES} pages.")
     sections = []
+    ocr_pages = 0
     for i, page in enumerate(reader.pages, start=1):
         try:
             text = page.extract_text() or ""
         except Exception:
             text = ""
+        if ocr and len(text.strip()) < SCANNED_PAGE_CHARS and ocr_pages < MAX_OCR_PAGES:
+            scanned = _ocr_page(page)
+            if scanned.strip():
+                ocr_pages += 1
+                text = (text.strip() + "\n\n" + scanned).strip()
         if text.strip():
             sections.append(Section(text, i))
     if not sections:
-        raise ParseError("No text found in this PDF (it may be scanned images).")
-    return sections, n
+        if ocr:
+            raise ParseError("No text found in this PDF, even with text recognition.")
+        raise ParseError(
+            "No text found in this PDF (it may be scanned images, and text recognition is off)."
+        )
+    return sections, n, ocr_pages
 
 
 def parse_docx(path: Path) -> list[Section]:
@@ -98,10 +135,26 @@ def parse_docx(path: Path) -> list[Section]:
     return [Section(text)]
 
 
-def parse_file(kind: str, path: Path, max_chars: int) -> dict[str, Any]:
+def parse_image(path: Path) -> list[Section]:
+    from vero.knowledge.ocr import ocr_bytes
+
+    try:
+        text = ocr_bytes(path.read_bytes())
+    except Exception:
+        raise ParseError("This image could not be read.") from None
+    if not text.strip():
+        raise ParseError("No text found in this image.")
+    return [Section(text)]
+
+
+def parse_file(kind: str, path: Path, max_chars: int, ocr: bool = False) -> dict[str, Any]:
     pages: int | None = None
+    ocr_pages = 0
     if kind == "pdf":
-        sections, pages = parse_pdf(path)
+        sections, pages, ocr_pages = parse_pdf(path, ocr)
+    elif kind == "image" and ocr:
+        sections = parse_image(path)
+        ocr_pages = 1
     elif kind == "docx":
         sections = parse_docx(path)
     elif kind == "html":
@@ -126,10 +179,17 @@ def parse_file(kind: str, path: Path, max_chars: int) -> dict[str, Any]:
             break
     if not out:
         raise ParseError("No text found in this file.")
-    return {"sections": out, "pages": pages, "truncated": total >= max_chars}
+    return {
+        "sections": out,
+        "pages": pages,
+        "truncated": total >= max_chars,
+        "ocr_pages": ocr_pages,
+    }
 
 
-async def run_parser(kind: str, path: Path, max_chars: int, time_limit: float) -> dict[str, Any]:
+async def run_parser(
+    kind: str, path: Path, max_chars: int, time_limit: float, ocr: bool = False
+) -> dict[str, Any]:
     """Parse in a child process with a hard timeout; the child is killed on timeout."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -139,6 +199,7 @@ async def run_parser(kind: str, path: Path, max_chars: int, time_limit: float) -
         kind,
         str(path),
         str(max_chars),
+        "1" if ocr else "0",
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -161,8 +222,9 @@ async def run_parser(kind: str, path: Path, max_chars: int, time_limit: float) -
 
 def _main(argv: list[str]) -> int:
     kind, path, max_chars = argv[1], Path(argv[2]), int(argv[3])
+    ocr = len(argv) > 4 and argv[4] == "1"
     try:
-        result = parse_file(kind, path, max_chars)
+        result = parse_file(kind, path, max_chars, ocr)
     except ParseError as exc:
         result = {"error": str(exc)}
     except Exception:

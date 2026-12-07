@@ -36,6 +36,9 @@ export type Chat = {
   total_cost_usd: number;
   created_at: string;
   updated_at: string;
+  // Temporary chat: no memory, not in the chat list or search, erased at expires_at.
+  temporary?: boolean;
+  expires_at?: string | null;
 };
 export type Message = {
   id: number;
@@ -91,6 +94,7 @@ export type Storage = {
   upload_max_bytes: number;
   accepted: string[];
   vector_search: boolean;
+  ocr: boolean;
 };
 export type ToolStep = {
   id: string;
@@ -240,7 +244,7 @@ export const api = {
   models: () => request<{ models: ModelInfo[]; default: string | null }>("GET", "/api/models"),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   chat: (id: string) => request<ChatDetail>("GET", `/api/chats/${id}`),
-  createChat: (body: { model?: string; preset_id?: string }) =>
+  createChat: (body: { model?: string; preset_id?: string; temporary?: boolean }) =>
     request<Chat>("POST", "/api/chats", body),
   patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id">>) =>
     request<Chat>("PATCH", `/api/chats/${id}`, body),
@@ -281,8 +285,17 @@ export const api = {
     request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };
 
-/** Upload one file as the raw request body (the server caps size while reading). */
-export async function uploadFile(target: { kbId: string } | { chatId: string }, file: File): Promise<Doc> {
+// The web server holds each request body in memory up to 10 MB, so bigger files go
+// up in chunks; the API alone decides the size limit.
+const ONE_SHOT_MAX = 8 * 1024 * 1024;
+
+/** Upload one file: small files in one request, larger ones in chunks. */
+export async function uploadFile(
+  target: { kbId: string } | { chatId: string },
+  file: File,
+  onProgress?: (fraction: number) => void,
+): Promise<Doc> {
+  if (file.size > ONE_SHOT_MAX) return uploadChunked(target, file, onProgress);
   const path =
     "kbId" in target ? `/api/knowledge/${target.kbId}/documents` : `/api/chats/${target.chatId}/attachments`;
   const res = await fetch(`${path}?name=${encodeURIComponent(file.name)}`, {
@@ -293,6 +306,37 @@ export async function uploadFile(target: { kbId: string } | { chatId: string }, 
   });
   if (!res.ok) throw new ApiError(res.status, await errorText(res));
   return (await res.json()) as Doc;
+}
+
+async function uploadChunked(
+  target: { kbId: string } | { chatId: string },
+  file: File,
+  onProgress?: (fraction: number) => void,
+): Promise<Doc> {
+  const where = "kbId" in target ? { knowledge_base_id: target.kbId } : { conversation_id: target.chatId };
+  const session = await request<{ id: string; chunk_bytes: number }>("POST", "/api/uploads", {
+    name: file.name,
+    size: file.size,
+    ...where,
+  });
+  try {
+    let offset = 0;
+    while (offset < file.size) {
+      const res = await fetch(`/api/uploads/${session.id}?offset=${offset}`, {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream", "x-csrf-token": csrfToken() },
+        credentials: "same-origin",
+        body: file.slice(offset, offset + session.chunk_bytes),
+      });
+      if (!res.ok) throw new ApiError(res.status, await errorText(res));
+      offset = ((await res.json()) as { received: number }).received;
+      onProgress?.(offset / file.size);
+    }
+    return await request<Doc>("POST", `/api/uploads/${session.id}/complete`);
+  } catch (e) {
+    void request<void>("DELETE", `/api/uploads/${session.id}`).catch(() => undefined);
+    throw e;
+  }
 }
 
 export const fileUrl = (docId: string) => `/api/documents/${docId}/file`;

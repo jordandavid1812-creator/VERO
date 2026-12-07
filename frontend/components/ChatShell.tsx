@@ -86,6 +86,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  // For the next new chat: temporary (no memory, not kept in history).
+  const [temporary, setTemporary] = useState(false);
   const [memories, setMemories] = useState<Memory[]>([]);
   // Files attached to the message being written (uploaded to the chat already).
   const [pending, setPending] = useState<Doc[]>([]);
@@ -210,6 +212,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setPending([]);
     setError(null);
     setSidebarOpen(false);
+    setTemporary(false);
   }
 
   async function changeModel(id: string) {
@@ -232,7 +235,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
 
   async function ensureChat(): Promise<string> {
     if (activeId) return activeId;
-    const chat = await api.createChat({ model, ...(presetId ? { preset_id: presetId } : {}) });
+    const chat = await api.createChat({
+      model,
+      ...(presetId ? { preset_id: presetId } : {}),
+      ...(temporary ? { temporary: true } : {}),
+    });
     setActiveId(chat.id);
     setActive(chat);
     void loadChats();
@@ -376,7 +383,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         files.map((d) => d.id),
       );
       await loadChats();
-      if (isNew) void pollTitle(chatId);
+      if (isNew && !temporary) void pollTitle(chatId);
     } catch (err) {
       if ((err as Error).name === "AbortError") {
         setMessages((m) => m.map((x) => (x.status === "streaming" ? { ...x, status: "stopped" } : x)));
@@ -632,9 +639,35 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           aria-label="Messages"
         >
           <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+            {(active ? active.temporary : temporary) && (
+              <p
+                data-testid="temporary-banner"
+                className="rounded-lg border border-violet-300 bg-violet-50 px-3 py-2 text-sm text-violet-900 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
+              >
+                Temporary chat: Vero won&apos;t use or suggest memories here, it won&apos;t appear in your chat
+                list or search, and it&apos;s erased
+                {active?.expires_at ? ` on ${new Date(active.expires_at).toLocaleString()}` : " a day after it starts"}.
+              </p>
+            )}
             {messages.length === 0 && (
               <div className="pt-16 text-center">
-                <p className="mb-6 text-lg text-zinc-600 dark:text-zinc-300">How can I help today?</p>
+                <p className="mb-3 text-lg text-zinc-600 dark:text-zinc-300">How can I help today?</p>
+                {!activeId && (
+                  <button
+                    type="button"
+                    aria-pressed={temporary}
+                    onClick={() => setTemporary((t) => !t)}
+                    title="A chat that doesn't use memory, isn't kept in your history and is erased after a day"
+                    className={`mb-6 rounded-full border px-3 py-1 text-sm ${
+                      temporary
+                        ? "border-violet-500 bg-violet-50 text-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
+                        : "border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
+                    }`}
+                  >
+                    {temporary && <span aria-hidden="true">✓ </span>}
+                    Temporary chat
+                  </button>
+                )}
                 <ul aria-label="Suggestions" className="mx-auto grid max-w-xl gap-2 text-left sm:grid-cols-2">
                   {STARTERS.map((st) => (
                     <li key={st.title}>

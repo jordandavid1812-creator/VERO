@@ -19,12 +19,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
-  experimental: {
-    // Next.js buffers request bodies and silently truncates them past this size
-    // (default 10 MB), which would corrupt uploads. Keep it just above the API's own
-    // upload limit (VERO_UPLOAD_MAX_BYTES, default 25 MB); the API enforces the real cap.
-    proxyClientMaxBodySize: Number(process.env.VERO_UPLOAD_MAX_BYTES ?? 25_000_000) + 1_000_000,
-  },
   reactStrictMode: true,
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];

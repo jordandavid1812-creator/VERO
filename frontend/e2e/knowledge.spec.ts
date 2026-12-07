@@ -69,21 +69,32 @@ test("knowledge base upload, cited search, chat attachments", async ({ page }) =
   await expect(sent).toContainText("brief.md");
 });
 
-test("large uploads pass through the web server proxy intact", async ({ page }) => {
+test("large files upload in chunks; the API alone sets the limit", async ({ page }) => {
   await signIn(page, "owner");
-  const csrf = (await page.context().cookies()).find((c) => c.name === "vero_csrf")?.value ?? "";
-  const kb = await page.request.post("/api/knowledge", {
-    data: { name: "Large files" },
-    headers: { "x-csrf-token": csrf },
+  const stamp = Date.now().toString(36);
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: "Knowledge", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Knowledge" });
+  await panel.getByLabel("Knowledge base name").fill(`Large ${stamp}`);
+  await panel.getByRole("button", { name: "Create" }).click();
+  // 30 MB: above the web server's 10 MB body buffer and the old 25 MB build-time limit.
+  // The API in this run allows 40 MB (set on the API only, no web rebuild).
+  const line = Buffer.from(`Large file ${stamp} line of text for chunk testing.\n`);
+  const big = Buffer.alloc(30 * 1024 * 1024, line);
+  await panel.getByLabel("Upload documents").setInputFiles({ name: "big.txt", mimeType: "text/plain", buffer: big });
+  const doc = panel.getByTestId("document");
+  await expect(doc).toHaveCount(1, { timeout: 30_000 });
+  await expect(doc).toContainText("30.0 MB");
+  await expect(doc).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
+  // Above the API's limit: refused up front with a clear message.
+  await panel.getByLabel("Upload documents").setInputFiles({
+    name: "huge.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.alloc(41_000_000, line),
   });
-  expect(kb.status()).toBe(201);
-  const { id } = await kb.json();
-  const body = Buffer.alloc(12 * 1024 * 1024, "lorem ipsum dolor sit amet\n");
-  const res = await page.request.post(`/api/knowledge/${id}/documents?name=big.txt`, {
-    data: body,
-    headers: { "x-csrf-token": csrf, "content-type": "application/octet-stream" },
-  });
-  expect(res.status(), await res.text()).toBe(201);
-  expect((await res.json()).size_bytes).toBe(body.length);
-  await page.request.delete(`/api/knowledge/${id}`, { headers: { "x-csrf-token": csrf } });
+  await expect(panel.getByRole("alert")).toContainText("at most 40 MB");
+  await expect(doc).toHaveCount(1);
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByRole("button", { name: "Back to knowledge bases" }).click();
+  await panel.getByRole("button", { name: `Delete Large ${stamp}` }).click();
 });
