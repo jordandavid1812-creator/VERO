@@ -55,6 +55,9 @@ class ChatRequest:
     images: list[ImageInput] = field(default_factory=list)
     # Appended to the system prompt (e.g. the user's saved memories).
     system_extra: str = ""
+    # Thinking mode (services/modes.py). None: the provider's default.
+    thinking: dict[str, Any] | None = None
+    effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,14 @@ class TurnDone:
     cost_usd: float | None = None
     session_id: str | None = None  # provider session to resume next time
     usage: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Reasoning:
+    """A summary of the model's thinking, shown folded under the reply if the person asked
+    for it. Never logged or sent to the audit log."""
+
+    text: str
 
 
 @dataclass(frozen=True)
@@ -105,7 +116,14 @@ class ApprovalDone:
 
 
 ProviderEvent = (
-    TextDelta | TurnDone | TurnError | ToolStart | ToolEnd | ApprovalNeeded | ApprovalDone
+    TextDelta
+    | TurnDone
+    | TurnError
+    | ToolStart
+    | ToolEnd
+    | ApprovalNeeded
+    | ApprovalDone
+    | Reasoning
 )
 
 

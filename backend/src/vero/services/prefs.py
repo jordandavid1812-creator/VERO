@@ -109,6 +109,16 @@ REGISTRY: dict[str, Pref] = {
             "Empty: the server's default model.",
         ),
         Pref(
+            "chat.default_mode", "choice", "think", "Thinking mode for new chats", "Chat",
+            "Quick: fastest model, no extended thinking. Think: thinks when it helps. "
+            "Deep: strongest model, thinks longer and checks its answer.",
+            choices=("quick", "think", "deep"),
+        ),
+        Pref(
+            "chat.show_reasoning", "bool", True, "Show a summary of Vero's reasoning", "Chat",
+            "Folded under the reply. Off: the summary isn't asked for or kept.",
+        ),
+        Pref(
             "chat.tool_steps", "choice", "collapsed", "Tool steps", "Chat",
             "Whether the steps Vero took are shown open or folded.",
             choices=("collapsed", "expanded"),

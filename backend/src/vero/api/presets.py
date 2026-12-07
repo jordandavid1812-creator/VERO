@@ -20,6 +20,7 @@ def _out(p: Preset) -> PresetOut:
         model=p.model,
         tools=list(p.tools or []),
         knowledge=list(p.knowledge or []),
+        mode=p.mode,
         updated_at=p.updated_at,
     )
 

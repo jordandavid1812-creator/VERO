@@ -116,7 +116,8 @@ async def test_disconnect_saves_partial_reply_as_stopped(app: FastAPI) -> None:
         uid, cid = u.id, c.id
     gen = await app.state.chat.run_turn(uid, cid, "a fairly long message to echo", None)
     await gen.__anext__()  # start
-    await gen.__anext__()  # first delta
+    while (await gen.__anext__())["event"] != "delta":  # (a reasoning summary may come first)
+        pass
     await gen.aclose()  # client went away
     with app.state.db.session() as db:
         msgs = list(

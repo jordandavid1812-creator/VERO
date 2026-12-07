@@ -28,11 +28,13 @@ export type Invite = {
   status: "pending" | "used" | "expired";
 };
 export type ModelInfo = { id: string; provider: string; label: string };
+export type ThinkingMode = "quick" | "think" | "deep";
 export type Chat = {
   id: string;
   title: string;
   model: string;
   preset_id: string | null;
+  mode?: ThinkingMode;
   total_cost_usd: number;
   created_at: string;
   updated_at: string;
@@ -57,6 +59,9 @@ export type Message = {
   tool_steps?: ToolStep[];
   attachments?: AttachmentRef[];
   sources?: Source[];
+  // The thinking mode of a reply, and a summary of its reasoning (if asked for).
+  mode?: ThinkingMode | null;
+  reasoning?: string | null;
   created_at: string;
 };
 export type AttachmentRef = { id: string; name: string; kind: string };
@@ -276,6 +281,7 @@ export type Preset = {
   model: string | null;
   tools: string[];
   knowledge: string[];
+  mode?: ThinkingMode | null;
   updated_at: string;
 };
 export type SearchHit = {
@@ -371,9 +377,9 @@ export const api = {
   models: () => request<{ models: ModelInfo[]; default: string | null }>("GET", "/api/models"),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   chat: (id: string) => request<ChatDetail>("GET", `/api/chats/${id}`),
-  createChat: (body: { model?: string; preset_id?: string; temporary?: boolean }) =>
+  createChat: (body: { model?: string; preset_id?: string; temporary?: boolean; mode?: ThinkingMode }) =>
     request<Chat>("POST", "/api/chats", body),
-  patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id">>) =>
+  patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id" | "mode">>) =>
     request<Chat>("PATCH", `/api/chats/${id}`, body),
   deleteChat: (id: string) => request<void>("DELETE", `/api/chats/${id}`),
   selectBranch: (id: string, messageId: number) =>
@@ -523,7 +529,8 @@ export async function downloadExport(): Promise<void> {
 }
 
 export type StreamEvent =
-  | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string } }
+  | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string; mode?: ThinkingMode } }
+  | { event: "reasoning"; data: { text: string } }
   | { event: "delta"; data: { text: string } }
   | {
       event: "done";

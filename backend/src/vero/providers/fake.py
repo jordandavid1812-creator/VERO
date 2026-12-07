@@ -13,6 +13,7 @@ from vero.providers.base import (
     Completion,
     ModelInfo,
     ProviderEvent,
+    Reasoning,
     StorageScope,
     TextDelta,
     TurnDone,
@@ -50,6 +51,9 @@ class FakeProvider:
             async for ev in self._tools(request):
                 yield ev
             return
+        thinking = request.thinking or {}
+        if thinking.get("type") == "adaptive" and thinking.get("display") == "summarized":
+            yield Reasoning(f"Considered: {request.user_message[:60]}")
         reply = (
             MARKDOWN_REPLY
             if request.model == "markdown"

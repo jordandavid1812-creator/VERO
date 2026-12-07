@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, type KnowledgeBase, type ModelInfo, type Preset, type ToolInfo } from "@/lib/api";
+import { api, ApiError, type KnowledgeBase, type ModelInfo, type Preset, type ThinkingMode, type ToolInfo } from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
 
 type Props = {
@@ -11,8 +11,16 @@ type Props = {
   onChanged: () => Promise<void>;
 };
 
-type Draft = { id?: string; name: string; system_prompt: string; model: string; tools: string[]; knowledge: string[] };
-const empty: Draft = { name: "", system_prompt: "", model: "", tools: [], knowledge: [] };
+type Draft = {
+  id?: string;
+  name: string;
+  system_prompt: string;
+  model: string;
+  mode: ThinkingMode | "";
+  tools: string[];
+  knowledge: string[];
+};
+const empty: Draft = { name: "", system_prompt: "", model: "", mode: "", tools: [], knowledge: [] };
 
 export default function PresetsPanel({ presets, models, onClose, onChanged }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -36,6 +44,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
       name: draft.name,
       system_prompt: draft.system_prompt,
       model: draft.model || null,
+      mode: draft.mode || null,
       tools: draft.tools,
       knowledge: draft.knowledge,
     };
@@ -103,6 +112,17 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
                   {m.label}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Preset thinking mode"
+              className={field}
+              value={draft.mode}
+              onChange={(e) => setDraft({ ...draft, mode: e.target.value as ThinkingMode | "" })}
+            >
+              <option value="">Your default thinking mode</option>
+              <option value="quick">Quick</option>
+              <option value="think">Think</option>
+              <option value="deep">Deep</option>
             </select>
             {available.length > 0 && (
               <fieldset className="space-y-1">
@@ -192,6 +212,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
                         name: p.name,
                         system_prompt: p.system_prompt,
                         model: p.model ?? "",
+                        mode: p.mode ?? "",
                         tools: p.tools,
                         knowledge: p.knowledge,
                       })

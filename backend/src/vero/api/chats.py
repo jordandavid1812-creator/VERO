@@ -50,6 +50,7 @@ def _chat_out(c: Conversation) -> ChatOut:
         id=c.id,
         title=c.title,
         model=c.model,
+        mode=c.mode or "think",
         preset_id=c.preset_id,
         total_cost_usd=round(c.total_cost_usd or 0.0, 6),
         created_at=c.created_at,
@@ -112,7 +113,12 @@ def create_chat(
         if not models:
             raise HTTPException(503, "No models configured")
         model = models[0].id
-    conv = Conversation(user_id=user.id, model=model, preset_id=body.preset_id)
+    mode = (
+        body.mode
+        or (preset.mode if preset and preset.mode else None)
+        or request.app.state.prefs.value(db, user, "chat.default_mode")
+    )
+    conv = Conversation(user_id=user.id, model=model, mode=mode, preset_id=body.preset_id)
     if body.temporary:
         hours = request.app.state.settings.temporary_chat_hours
         conv.temporary = True
@@ -164,6 +170,8 @@ def get_chat(
                 tool_steps=list(m.tool_steps or []),
                 attachments=list(m.attachments or []),
                 sources=list(m.sources or []),
+                mode=m.mode,
+                reasoning=m.reasoning,
                 created_at=m.created_at,
             )
             for m in path
@@ -188,6 +196,8 @@ def patch_chat(
     if "preset_id" in changes:
         _check_preset(db, user, changes["preset_id"])
         conv.preset_id = changes["preset_id"]
+    if changes.get("mode"):
+        conv.mode = changes["mode"]
     if changes.get("title"):
         conv.title = changes["title"].strip()
         conv.title_generated = True

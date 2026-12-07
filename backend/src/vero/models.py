@@ -76,6 +76,8 @@ class Preset(Base):
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     tools: Mapped[list[str]] = mapped_column(JSON, default=list)
     knowledge: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Thinking mode for new chats with this preset (None: the person's default).
+    mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -90,6 +92,8 @@ class Conversation(Base):
     title: Mapped[str] = mapped_column(String(200), default="New chat")
     title_generated: Mapped[bool] = mapped_column(Boolean, default=False)
     model: Mapped[str] = mapped_column(String(200))
+    # Thinking mode: quick | think | deep (services/modes.py).
+    mode: Mapped[str] = mapped_column(String(8), default="think")
     preset_id: Mapped[str | None] = mapped_column(
         ForeignKey("presets.id", ondelete="SET NULL"), nullable=True
     )
@@ -149,6 +153,9 @@ class Message(Base):
     attachments: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     # Document passages cited in an assistant reply: [{n, chunk_id, document_id, ...}].
     sources: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # The thinking mode of a reply, and its reasoning summary if the person asked for one.
+    mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

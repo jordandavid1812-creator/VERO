@@ -108,6 +108,8 @@ vero/
 | UI | Every shortcut can be changed or switched off; Ctrl/Cmd+/ lists them; Ctrl/Cmd+Shift+C copies the last reply | ✅ M7 |
 | Chat | Enter-to-send or Ctrl/Cmd+Enter, model for new chats, tool steps open or folded | ✅ M7 |
 | Sharing | Read-only share links: **off by default**, members-only or public, expire, revocable, never indexed | ✅ M7 |
+| Chat | Thinking modes per chat: Quick (fastest model, no extended thinking), Think (default), Deep (strongest model, more thinking, higher cost cap); presets and your settings pick the default | ✅ Smarter 1 |
+| Chat | Optional reasoning summary, folded under the reply; never logged, never shared | ✅ Smarter 1 |
 
 ## Configuration
 
@@ -121,6 +123,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_CLAUDE_MODELS` | opus-5-5, sonnet-5-5, haiku-5-5 | Claude models in the picker |
 | `VERO_OPENAI_COMPAT` | `[]` | JSON list of `{name, base_url, models, api_key_env}` |
 | `VERO_MAX_TURNS` / `VERO_MAX_BUDGET_USD` | `8` / `0.50` | Caps on every Claude agent run |
+| `VERO_DEEP_MAX_BUDGET_USD` | `1.00` | Cost cap for a turn in Deep mode |
 | `VERO_SETUP_TOKEN` | random, logged | First-run setup code |
 | `VERO_SECRET_KEY` | generated into `data/secret.key` | Fernet key for secrets in the DB (2FA seeds). Back it up |
 | `VERO_INVITE_TTL_HOURS` | `72` | How long invite links stay valid |

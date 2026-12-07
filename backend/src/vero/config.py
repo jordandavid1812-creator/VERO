@@ -69,6 +69,8 @@ class Settings(BaseSettings):
 
     max_turns: int = Field(default=8, ge=1, le=100)
     max_budget_usd: float = Field(default=0.50, gt=0, le=100)
+    # Deep mode may spend more per turn (never less than max_budget_usd).
+    deep_max_budget_usd: float = Field(default=1.00, gt=0, le=100)
     max_message_chars: int = Field(default=32_000, ge=1, le=500_000)
     provider_timeout_seconds: float = Field(default=300.0, gt=0)
     # Compaction (M5): when the messages the model would see pass this many characters

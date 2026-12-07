@@ -21,6 +21,7 @@ ModelId = Annotated[
 ]
 ToolName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 ObjId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+ThinkingMode = Literal["quick", "think", "deep"]
 
 
 class In(BaseModel):
@@ -179,6 +180,7 @@ class PresetIn(In):
     model: ModelId | None = None
     tools: list[ToolName] = Field(default_factory=list, max_length=50)
     knowledge: list[ObjId] = Field(default_factory=list, max_length=50)
+    mode: ThinkingMode | None = None
 
 
 class PresetPatch(In):
@@ -187,6 +189,7 @@ class PresetPatch(In):
     model: ModelId | None = None
     tools: list[ToolName] | None = Field(default=None, max_length=50)
     knowledge: list[ObjId] | None = Field(default=None, max_length=50)
+    mode: ThinkingMode | None = None
 
 
 class PresetOut(BaseModel):
@@ -196,6 +199,7 @@ class PresetOut(BaseModel):
     model: str | None
     tools: list[str]
     knowledge: list[str]
+    mode: str | None = None
     updated_at: datetime
 
 
@@ -204,18 +208,21 @@ class ChatCreate(In):
     model: ModelId | None = None
     preset_id: ObjId | None = None
     temporary: bool = False
+    mode: ThinkingMode | None = None
 
 
 class ChatPatch(In):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     model: ModelId | None = None
     preset_id: ObjId | None = None
+    mode: ThinkingMode | None = None
 
 
 class ChatOut(BaseModel):
     id: str
     title: str
     model: str
+    mode: str = "think"
     preset_id: str | None
     total_cost_usd: float
     created_at: datetime
@@ -240,6 +247,8 @@ class MessageOut(BaseModel):
     tool_steps: list[dict[str, Any]] = []
     attachments: list[dict[str, Any]] = []
     sources: list[dict[str, Any]] = []
+    mode: str | None = None
+    reasoning: str | None = None
     created_at: datetime
 
 

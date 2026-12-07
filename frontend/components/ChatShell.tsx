@@ -29,6 +29,7 @@ import {
   type Preset,
   type SearchHit,
   type Skill,
+  type ThinkingMode,
   type User,
 } from "@/lib/api";
 import Markdown from "./Markdown";
@@ -151,6 +152,24 @@ function Versions({ m, onPick, disabled }: { m: Message; onPick: (id: number) =>
   );
 }
 
+const MODES: { id: ThinkingMode; label: string; hint: string }[] = [
+  { id: "quick", label: "Quick", hint: "Fast answers: the quickest model, no extended thinking" },
+  { id: "think", label: "Think", hint: "Thinks before answering, on the model you picked" },
+  { id: "deep", label: "Deep", hint: "The strongest model thinks longer and checks its answer (costs more)" },
+];
+
+// The model's own short summary of how it reasoned, folded away by default.
+function ReasoningSummary({ text }: { text: string }) {
+  return (
+    <details className="mb-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-zinc-400">
+      <summary className="cursor-pointer select-none text-xs font-medium text-zinc-400 hover:text-zinc-200">
+        Reasoning summary
+      </summary>
+      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{text}</p>
+    </details>
+  );
+}
+
 function ThinkingIndicator({ label = "Thinking" }: { label?: string }) {
   return (
     <span className="inline-flex items-center gap-2.5 py-1 text-sm">
@@ -210,6 +229,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   // For the next new chat: temporary (no memory, not kept in history).
   const [temporary, setTemporary] = useState(false);
+  // The thinking mode picked for the next new chat (otherwise the personal default).
+  const [newMode, setNewMode] = useState<ThinkingMode | null>(null);
+  const chatMode: ThinkingMode = active?.mode ?? newMode ?? prefs.get<ThinkingMode>("chat.default_mode", "think");
   const [memories, setMemories] = useState<Memory[]>([]);
   // Files attached to the message being written (uploaded to the chat already).
   const [pending, setPending] = useState<Doc[]>([]);
@@ -336,6 +358,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   function newChat() {
     abortRef.current?.abort();
     setModel(startModel);
+    setNewMode(null);
     setActiveId(null);
     setActive(null);
     setMessages([]);
@@ -403,12 +426,26 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
+  async function changeMode(mode: ThinkingMode) {
+    if (!active) {
+      setNewMode(mode);
+      return;
+    }
+    try {
+      const c = await api.patchChat(active.id, { mode });
+      setActive((a) => (a && a.id === c.id ? { ...a, mode: c.mode } : a));
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
   async function ensureChat(): Promise<string> {
     if (activeId) return activeId;
     const chat = await api.createChat({
       model,
       ...(presetId ? { preset_id: presetId } : {}),
       ...(temporary ? { temporary: true } : {}),
+      ...(newMode ? { mode: newMode } : presetId ? {} : { mode: chatMode }),
     });
     setActiveId(chat.id);
     setActive(chat);
@@ -616,6 +653,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         model,
         (ev) => {
           if (ev.event === "delta") patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
+          else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null }));
+          else if (ev.event === "reasoning")
+            patchDraft((d) => ({ ...d, reasoning: d.reasoning ? `${d.reasoning}\n\n${ev.data.text}` : ev.data.text }));
           else if (ev.event === "done") {
             patchDraft((d) => ({
               ...d,
@@ -1206,6 +1246,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                             onDecide={(d, r) => decideApproval(p, d, r)}
                           />
                         ))}
+                      {m.reasoning && <ReasoningSummary text={m.reasoning} />}
                       {m.content ? (
                         <div className="bubble-vero rounded-3xl rounded-tl-md px-4 py-3 text-zinc-100">
                           <Markdown text={m.content} />
@@ -1266,6 +1307,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         )}
                         <Versions m={m} onPick={(id) => void showVersion(id)} disabled={sending} />
                         <span>{modelLabel(m.model)}</span>
+                        {m.mode && m.mode !== "think" && <span>· {MODES.find((x) => x.id === m.mode)?.label}</span>}
                         {m.cost_usd ? <span>· {money(m.cost_usd)}</span> : null}
                         {m.status !== "streaming" && clock(m.created_at) && <span>· {clock(m.created_at)}</span>}
                         {m.status === "stopped" && <span className="text-amber-300/80">· stopped</span>}
@@ -1469,6 +1511,20 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   Temporary chat
                 </button>
               )}
+              <select
+                aria-label="Thinking mode"
+                value={chatMode}
+                disabled={sending}
+                onChange={(e) => void changeMode(e.target.value as ThinkingMode)}
+                title={MODES.find((x) => x.id === chatMode)?.hint}
+                className="vero-chip h-9 rounded-full bg-transparent px-3 text-sm text-zinc-300"
+              >
+                {MODES.map((x) => (
+                  <option key={x.id} value={x.id} className="bg-zinc-900">
+                    {x.label}
+                  </option>
+                ))}
+              </select>
               <span className="flex-1" />
               <span className="hidden text-[11px] text-zinc-500 md:inline">
                 {enterToSend

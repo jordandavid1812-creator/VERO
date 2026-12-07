@@ -38,6 +38,7 @@ from vero.providers.base import (
     ChatRequest,
     ChatTurn,
     ImageInput,
+    Reasoning,
     StorageScope,
     TextDelta,
     ToolEnd,
@@ -59,6 +60,7 @@ from vero.services.compaction import (
     transcript,
 )
 from vero.services.memory import get_memory, list_memories, memory_block
+from vero.services.modes import turn_mode
 from vero.services.prefs import Prefs
 from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
 
@@ -355,6 +357,18 @@ class ChatService:
                     preset_kbs = list(preset.knowledge or [])
             docs = self._attachments(db, user_id, conv.id, attachment_ids or [])
             user = db.get(User, user_id)
+            # The chat's thinking mode may move a Claude chat to a faster or stronger model.
+            show_reasoning = bool(user and self.prefs.value(db, user, "chat.show_reasoning"))
+            tm = turn_mode(
+                conv.mode,
+                model_id,
+                self.registry.models(),
+                max_budget_usd=self.settings.max_budget_usd,
+                deep_max_budget_usd=self.settings.deep_max_budget_usd,
+                show_reasoning=show_reasoning,
+            )
+            if tm.model_id != model_id:
+                provider, local_model = self.registry.resolve(tm.model_id)
             # Temporary chats neither use nor suggest memories.
             memory_on = (
                 self.settings.enable_memory
@@ -465,7 +479,11 @@ class ChatService:
                 "conversation_id": conv.id,
                 "user_message_id": user_message_id,
                 "assistant_seq": next_seq,
-                "model_id": model_id,
+                "model_id": tm.model_id,
+                "mode": tm.mode,
+                "turn_mode": tm,
+                "show_reasoning": show_reasoning,
+                "reasoning": [],
                 "provider": provider,
                 "is_first_turn": not base,
                 "user_content": content,
@@ -483,11 +501,13 @@ class ChatService:
                     user_message=model_text,
                     resume_session_id=resume,
                     max_turns=self.settings.max_turns,
-                    max_budget_usd=self.settings.max_budget_usd,
+                    max_budget_usd=tm.max_budget_usd,
                     scope=StorageScope(user_id, conv.id),
                     runtime=runtime,
                     images=images,
                     system_extra=system_extra,
+                    thinking=tm.thinking,
+                    effort=tm.effort,
                 ),
             }
 
@@ -622,6 +642,7 @@ class ChatService:
                     "conversation_id": cid,
                     "user_message_id": prep["user_message_id"],
                     "model": prep["model_id"],
+                    "mode": prep["mode"],
                 },
             }
             if prep.get("compact") is not None:
@@ -634,6 +655,11 @@ class ChatService:
                     if isinstance(ev, TextDelta):
                         parts.append(ev.text)
                         yield {"event": "delta", "data": {"text": ev.text}}
+                    elif isinstance(ev, Reasoning):
+                        # Shown and kept only if the person asked for it; never logged.
+                        if prep["show_reasoning"]:
+                            prep["reasoning"].append(ev.text)
+                            yield {"event": "reasoning", "data": {"text": ev.text}}
                     elif isinstance(ev, ToolStart):
                         step = {
                             "id": ev.id,
@@ -775,6 +801,8 @@ class ChatService:
                 cost_usd=cost,
                 tool_steps=list(prep.get("steps") or []),
                 sources=_sources(prep["request"]),
+                mode=prep.get("mode"),
+                reasoning="\n\n".join(prep.get("reasoning") or []) or None,
             )
             db.add(msg)
             db.flush()
@@ -916,6 +944,7 @@ class ChatService:
                 title=branch_title(conv.title),
                 title_generated=True,
                 model=conv.model,
+                mode=conv.mode,
                 preset_id=conv.preset_id,
                 # A branch of a temporary chat is temporary too, and expires with it.
                 temporary=conv.temporary,
@@ -940,6 +969,8 @@ class ChatService:
                     tool_steps=list(m.tool_steps or []),
                     attachments=list(m.attachments or []),
                     sources=list(m.sources or []),
+                    mode=m.mode,
+                    reasoning=m.reasoning,
                     created_at=m.created_at,
                 )
                 db.add(c)

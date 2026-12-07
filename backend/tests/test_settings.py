@@ -289,6 +289,8 @@ def test_members_only_share_link(app: FastAPI, owner: TestClient) -> None:
     assert shared["shared_by"] == "owner"
     text = " ".join(m["content"] for m in shared["messages"])
     assert "Plan a picnic" in text and "lemonade" not in text
+    # The reply's reasoning summary stays private to its owner.
+    assert "Considered:" not in r.text and all("reasoning" not in m for m in shared["messages"])
     assert r.headers["cache-control"] == "no-store"
     assert r.headers["referrer-policy"] == "no-referrer"
     # Someone else can't share your chat, or revoke your link.

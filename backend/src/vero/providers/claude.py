@@ -33,6 +33,7 @@ from vero.providers.base import (
     Completion,
     ModelInfo,
     ProviderEvent,
+    Reasoning,
     StorageScope,
     TextDelta,
     ToolEnd,
@@ -175,6 +176,8 @@ class ClaudeProvider:
         partial: bool,
         scope: StorageScope | None = None,
         tooling: dict[str, Any] | None = None,
+        thinking: dict[str, Any] | None = None,
+        effort: str | None = None,
     ) -> Any:
         from claude_agent_sdk import ClaudeAgentOptions
 
@@ -194,6 +197,10 @@ class ClaudeProvider:
             "permission_mode": "dontAsk",
         }
         kwargs.update(tooling or {})
+        if thinking is not None:
+            kwargs["thinking"] = thinking
+        if effort is not None:
+            kwargs["effort"] = effort
         return ClaudeAgentOptions(
             model=model,
             system_prompt=system_prompt,
@@ -300,6 +307,8 @@ class ClaudeProvider:
             partial=True,
             scope=request.scope,
             tooling=self.tooling_for(rt) if has_tools else None,
+            thinking=request.thinking,
+            effort=request.effort,
         )
         # The SDK loop runs in its own task; tool approvals (raised from can_use_tool
         # while that loop waits) and SDK messages share one queue, in arrival order.
@@ -377,6 +386,10 @@ class ClaudeProvider:
                             )
                         elif bkind == "TextBlock" and parent is None:
                             final_blocks.append(block.text)
+                        elif bkind == "ThinkingBlock" and parent is None:
+                            summary = str(getattr(block, "thinking", "") or "").strip()
+                            if summary:
+                                yield Reasoning(summary)
                 elif kind == "UserMessage" and isinstance(msg.content, list):
                     for block in msg.content:
                         if type(block).__name__ == "ToolResultBlock":

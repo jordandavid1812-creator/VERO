@@ -203,6 +203,13 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   the env var is the stronger option. If the key is lost, recovery codes (hashes, no key needed)
   still let users in to reset 2FA.
   *Tests:* `test_secret_box_roundtrip_and_key_file`, `test_lost_key_still_allows_recovery_codes`.
+- ✅ **Reasoning is never logged.** Raw thinking is never requested: Think and Deep ask Claude
+  for a *summary* of its reasoning, and only when the person's `chat.show_reasoning` setting is
+  on; with it off the request asks for none (`display: "omitted"`) and nothing is stored. A
+  summary goes only to the reply stream and the owner's own message row (and their export). It
+  is not written to logs or the audit log, not passed to hooks, not part of share links, and a
+  helper's (subagent's) thinking is dropped. *Tests:* `test_claude_reasoning_summary_becomes_an_event`,
+  `test_chat_mode_reaches_the_model_and_reasoning_is_kept`, `test_members_only_share_link`.
 
 ### T5. Agent escape and config injection (Claude Agent SDK)
 The Agent SDK runs the Claude Code CLI as a subprocess. **By default it loads the host's user
@@ -521,6 +528,10 @@ shell tools. Vero disables all of that explicitly:
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
 ## Known gaps (as of M7)
+- Thinking modes move only Claude chats between models (Quick: the fastest configured Claude
+  model, Deep: the strongest), ranked by family name (Haiku < Sonnet < Opus). Other providers
+  keep the chosen model and have no thinking setting. Deep mode may spend up to
+  `VERO_DEEP_MAX_BUDGET_USD` per turn (default $1.00), more than the normal cap.
 - A share link is a copy: editing or deleting a message later doesn't change a link already
   made (deleting the whole chat does remove its links). Anyone who has a public link can pass
   it on; stopping it is the only way to take it back.
