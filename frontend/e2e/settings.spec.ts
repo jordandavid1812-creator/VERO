@@ -22,6 +22,7 @@ test("settings: your look persists, shortcuts remap, an owner lock reaches a mem
 
   // Remap "Show keyboard shortcuts" and use it.
   await settings.getByRole("button", { name: "Change shortcut: Show keyboard shortcuts" }).click();
+  await expect(settings.getByTestId("combo-help")).toHaveText("Press keys…");
   await page.keyboard.press("Control+Shift+H");
   await expect(settings.getByTestId("combo-help")).toContainText("Shift+H");
   await settings.getByRole("button", { name: "Close settings" }).click();
@@ -31,6 +32,7 @@ test("settings: your look persists, shortcuts remap, an owner lock reaches a mem
   await expect(html).toHaveAttribute("data-accent", "ocean");
   await expect(html).toHaveAttribute("data-text", "large");
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+  await expect(html).toHaveAttribute("data-settings", "ready"); // your keys have loaded
   await page.keyboard.press("Control+Shift+H");
   const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(help).toBeVisible();

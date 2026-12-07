@@ -37,7 +37,7 @@ import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import ShareDialog from "./ShareDialog";
-import { comboOf, showCombo, usePrefs } from "@/lib/prefs";
+import { comboOf, DEFAULT_SHORTCUTS, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import Orb from "./Orb";
@@ -191,7 +191,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const preferredModel = prefs.get<string | null>("chat.default_model", null);
   const stepsOpen = prefs.get<string>("chat.tool_steps", "collapsed") === "expanded";
   const shortcutsOn = prefs.get("shortcuts.enabled", true);
-  const shortcutKeys = prefs.get<Record<string, string>>("shortcuts.keys", {});
+  const shortcutKeys = prefs.get<Record<string, string>>("shortcuts.keys", DEFAULT_SHORTCUTS);
   const [serverDefault, setServerDefault] = useState("");
   // New chats start on your chosen model if the server still offers it.
   const startModel = models.some((m) => m.id === preferredModel) ? preferredModel! : serverDefault;

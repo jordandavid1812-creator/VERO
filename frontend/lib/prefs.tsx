@@ -3,7 +3,16 @@
 // Layered settings in the browser (M7): one place that loads the effective settings,
 // applies the appearance ones to the page, and lets any panel change them.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { api, type PrefItem, type Prefs, type WorkspacePref } from "./api";
 
 // The values the page can take. layout.tsx accepts only these from the cookie.
@@ -11,6 +20,14 @@ export const ACCENTS = ["night", "ocean", "dusk", "ember"] as const;
 export const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
 export const MOTIONS = ["system", "reduce", "full"] as const;
 export const LOOK_COOKIE = "vero_look";
+// The built-in keys (the same as the server's), used until your settings have loaded.
+export const DEFAULT_SHORTCUTS: Record<string, string> = {
+  new_chat: "Mod+Shift+O",
+  search: "Mod+K",
+  focus_composer: "/",
+  copy_last: "Mod+Shift+C",
+  help: "Mod+/",
+};
 
 type Ctx = {
   prefs: Prefs | null;
@@ -33,6 +50,7 @@ export function applyLook(accent: string, text: string, motion: string) {
   el.dataset.accent = accent;
   el.dataset.text = text;
   el.dataset.motion = motion;
+  el.dataset.settings = "ready"; // your own settings (shortcut keys too) are in effect
   const secure = location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${LOOK_COOKIE}=${accent}.${text}.${motion}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
   window.dispatchEvent(new Event("vero-motion"));
@@ -49,6 +67,14 @@ export function prefersStill(): boolean {
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Changes go to the server one at a time, so a slow answer to an earlier change can't
+  // land after a later one and undo it on screen.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const change = useCallback((send: () => Promise<Prefs>): Promise<void> => {
+    const next = queue.current.catch(() => undefined).then(send).then(setPrefs);
+    queue.current = next;
+    return next;
+  }, []);
 
   const reload = useCallback(async () => {
     try {
@@ -86,12 +112,12 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
       get,
       item,
       reload,
-      set: async (key, v) => setPrefs(await api.setPref(key, v)),
-      reset: async (key) => setPrefs(await api.resetPref(key)),
-      setWorkspace: async (key, body) => setPrefs(await api.setWorkspacePref(key, body)),
-      resetWorkspace: async (key) => setPrefs(await api.resetWorkspacePref(key)),
+      set: (key, v) => change(() => api.setPref(key, v)),
+      reset: (key) => change(() => api.resetPref(key)),
+      setWorkspace: (key, body) => change(() => api.setWorkspacePref(key, body)),
+      resetWorkspace: (key) => change(() => api.resetWorkspacePref(key)),
     }),
-    [prefs, error, get, item, reload],
+    [prefs, error, get, item, reload, change],
   );
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;
 }
