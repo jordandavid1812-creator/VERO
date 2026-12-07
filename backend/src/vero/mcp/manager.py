@@ -39,7 +39,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
@@ -54,7 +54,7 @@ from vero.db import Database
 from vero.mcp import oauth
 from vero.mcp.config import McpConfigError, Sampling, ServerConfig, expand, load_file
 from vero.mcp.sandbox import docker_argv, docker_available
-from vero.models import McpTool, utcnow
+from vero.models import AuditLog, McpTool, utcnow
 from vero.providers.base import StorageScope
 from vero.security.crypto import SecretBox
 from vero.security.text import instruction_signals, strip_hidden_chars
@@ -179,6 +179,8 @@ class ServerState:
     callers: list[Caller] = field(default_factory=list)
     samples: deque[float] = field(default_factory=deque)
     spent: dict[date, float] = field(default_factory=dict)
+    # Counts are read back from the audit log once, so a restart doesn't reset them.
+    budget_loaded: bool = False
 
 
 def vero_tool_name(server: str, remote: str) -> str:
@@ -1080,7 +1082,36 @@ class McpManager:
 
         return callback
 
+    def _load_budget(self, st: ServerState) -> None:
+        """Fill the hour's request times and today's spending from the audit log, where
+        every sampling request is recorded, so restarting the API doesn't reset them."""
+        st.budget_loaded = True
+        now_wall, now_mono = utcnow(), time.monotonic()
+        today = date.today()
+        since = now_wall - timedelta(days=1, hours=1)
+        with self.db.session() as s:
+            rows = s.execute(
+                select(AuditLog.created_at, AuditLog.detail).where(
+                    AuditLog.action == "mcp.sampling", AuditLog.created_at >= since
+                )
+            ).all()
+        for created, detail in sorted(rows, key=lambda r: r[0]):
+            if not isinstance(detail, dict) or detail.get("server") != st.name:
+                continue
+            if detail.get("outcome") == "declined":
+                continue
+            when = created if created.tzinfo else created.replace(tzinfo=now_wall.tzinfo)
+            age = (now_wall - when).total_seconds()
+            if age <= 3600:
+                st.samples.append(now_mono - age)
+            if when.astimezone().date() == today:
+                cost = detail.get("cost_usd")
+                if isinstance(cost, int | float):
+                    st.spent[today] = st.spent.get(today, 0.0) + float(cost)
+
     def _budget_left(self, st: ServerState, cfg: Sampling) -> tuple[int, float]:
+        if not st.budget_loaded:
+            self._load_budget(st)
         now = time.monotonic()
         while st.samples and now - st.samples[0] > 3600:
             st.samples.popleft()
@@ -1165,6 +1196,8 @@ class McpManager:
                 )
         except Exception as exc:
             log.warning("MCP %s: sampling failed: %s", st.name, _short(exc))
+            # Counted against the hourly limit after a restart, like the attempt above.
+            self._audit_sampling(st, caller, "failed", size, 0, 0.0)
             raise SamplingRefused("The model could not answer.") from None
         cost = float(comp.cost_usd or 0.0)
         st.spent[date.today()] = st.spent.get(date.today(), 0.0) + cost

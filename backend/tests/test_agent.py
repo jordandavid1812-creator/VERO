@@ -342,11 +342,14 @@ def test_shell_sandbox_flags(settings: Settings, tmp_path: Path) -> None:
     argv = build_docker_args(settings, str(tmp_path), "echo hi")
     joined = " ".join(argv)
     for flag in ("--network none", "--read-only", "--cap-drop ALL",
-                 "--security-opt no-new-privileges", "--user 65534:65534", "--pids-limit",
+                 "--security-opt no-new-privileges", "--user ", "--pids-limit",
                  "--memory", "--cpus", "target=/workspace"):  # fmt: skip
         assert flag in joined
     assert argv[-3:] == ["sh", "-c", "echo hi"]
     assert "--privileged" not in argv and "docker.sock" not in joined
+    user = argv[argv.index("--user") + 1]
+    assert not user.startswith("0:")  # never root
+    assert "--name" in argv
     with pytest.raises(ValueError):
         build_docker_args(settings, "/data,readonly=false", "ls")
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +22,7 @@ from tests.test_extensions import actions, reply, start_owner, wait_status, writ
 from vero.agent.tools.base import ToolError
 from vero.config import Settings
 from vero.main import create_app
-from vero.mcp.config import ServerConfig
+from vero.mcp.config import Sampling, ServerConfig
 from vero.mcp.manager import (
     Caller,
     PromptError,
@@ -32,7 +33,7 @@ from vero.mcp.manager import (
     parse_prompt_args,
 )
 from vero.mcp.net import ConnectionGuard, guarded_client
-from vero.models import User
+from vero.models import AuditLog, User, utcnow
 from vero.net.ssrf import BlockedURLError
 from vero.security.text import instruction_signals
 
@@ -204,6 +205,34 @@ def test_sampling_auto_mode_has_limits(settings: Settings) -> None:
         assert data["sampling"]["used_this_hour"] == 1
         assert data["sampling"]["spent_today"] > 0
         assert actions(app).count("mcp.sampling") == 1
+
+
+def test_sampling_limits_survive_a_restart(settings: Settings) -> None:
+    """The hour's requests and the day's spending are read back from the audit log, so
+    restarting the API doesn't hand a connection a fresh budget."""
+    app = rich_app(settings)
+    mgr = app.state.mcp
+    with app.state.db.session() as db:
+        for server, outcome, cost, age in [
+            ("rich", "auto", 0.20, timedelta(minutes=5)),
+            ("rich", "failed", 0.0, timedelta(minutes=50)),
+            ("rich", "declined", 0.0, timedelta(minutes=10)),  # nothing was spent
+            ("rich", "auto", 0.15, timedelta(hours=2)),  # outside the hour
+            ("other", "auto", 0.30, timedelta(minutes=1)),  # another connection
+        ]:
+            db.add(AuditLog(
+                action="mcp.sampling",
+                detail={"server": server, "outcome": outcome, "cost_usd": cost},
+                created_at=utcnow() - age,
+            ))  # fmt: skip
+        db.commit()
+    cfg = Sampling(mode="auto", per_hour=3, max_usd_per_day=0.5)
+    st = ServerState(name="rich", cfg=ServerConfig(command="x", sampling=cfg))
+    left, money = mgr._budget_left(st, cfg)
+    assert left == 1  # 2 of 3 used in the last hour
+    # Spent today: 0.20, plus 0.15 if two hours ago was still today.
+    earlier_today = (utcnow() - timedelta(hours=2)).astimezone().date() == date.today()
+    assert money == pytest.approx(0.5 - 0.20 - (0.15 if earlier_today else 0.0))
 
 
 def test_sampling_in_ask_mode_needs_the_person_in_the_chat(settings: Settings) -> None:

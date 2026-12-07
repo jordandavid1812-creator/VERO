@@ -4,6 +4,8 @@ Each command runs in a fresh, throwaway container:
   --network none, --read-only root filesystem, a small /tmp tmpfs, --cap-drop ALL,
   no-new-privileges, an unprivileged uid, CPU/memory/pids limits, a wall-clock timeout,
   and only the user's workspace mounted (at /workspace).
+Each container gets a unique name, so when the time limit runs out the container itself
+is removed (killing only the docker client would leave the command running).
 The tool's input is just {command}: there is no field through which the model could ask
 for network access or a weaker sandbox, and unknown fields are rejected.
 
@@ -17,7 +19,10 @@ would hand it root on the host, so the compose file does not do that (see SECURI
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import os
 import re
+import secrets
 import shutil
 
 from pydantic import Field
@@ -55,19 +60,49 @@ def docker_available() -> bool:
     return shutil.which("docker") is not None
 
 
-def build_docker_args(settings: Settings, workspace: str, command: str) -> list[str]:
+NOBODY = 65534
+
+
+def sandbox_user() -> tuple[int, int]:
+    """Who the command runs as: never root. On Linux, the API's own (non-root) user, who
+    owns the workspace, so files written in /workspace stay readable to Vero. Where that
+    isn't available (Windows, or an API running as root) the "nobody" user."""
+    getuid = getattr(os, "getuid", None)
+    getgid = getattr(os, "getgid", None)
+    if getuid is None or getgid is None:
+        return NOBODY, NOBODY
+    uid, gid = getuid(), getgid()
+    return (uid, gid) if uid != 0 else (NOBODY, NOBODY)
+
+
+def prepare_workspace(ws: str) -> None:
+    """An API running as root hands the workspace to "nobody", who runs the command."""
+    if sandbox_user() == (NOBODY, NOBODY) and getattr(os, "getuid", lambda: -1)() == 0:
+        os.chown(ws, NOBODY, NOBODY)  # type: ignore[attr-defined,unused-ignore]
+
+
+def container_name() -> str:
+    return f"vero-shell-{secrets.token_hex(8)}"
+
+
+def build_docker_args(
+    settings: Settings, workspace: str, command: str, name: str | None = None
+) -> list[str]:
     """The full `docker run` argv. Kept pure so the sandbox flags are unit-tested."""
     if any(c in workspace for c in ',="'):
         # These would let a path inject extra --mount options.
         raise ValueError("workspace path contains characters unsafe for --mount")
+    name = name or container_name()
+    if not re.fullmatch(r"vero-shell-[0-9a-f]{16}", name):
+        raise ValueError("bad container name")
     return [
-        "docker", "run", "--rm", "-i",
+        "docker", "run", "--rm", "-i", "--name", name,
         "--network", "none",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",  # noqa: S108 - the container's own /tmp
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
-        "--user", "65534:65534",
+        "--user", "{}:{}".format(*sandbox_user()),
         "--pids-limit", "128",
         "--memory", settings.shell_memory,
         "--memory-swap", settings.shell_memory,
@@ -91,7 +126,9 @@ async def _run(ctx: ToolContext, a: ShellArgs) -> str:
     if not docker_available():
         raise ToolError("The sandbox (Docker) is not available on this server")
     ws = workspace_for(ctx.settings.workspace_root, ctx.user_id)
-    argv = build_docker_args(ctx.settings, str(ws), a.command)
+    prepare_workspace(str(ws))
+    name = container_name()
+    argv = build_docker_args(ctx.settings, str(ws), a.command, name)
     proc = await asyncio.create_subprocess_exec(
         *argv,
         stdin=asyncio.subprocess.DEVNULL,
@@ -101,13 +138,30 @@ async def _run(ctx: ToolContext, a: ShellArgs) -> str:
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), ctx.settings.shell_timeout_seconds)
     except TimeoutError:
-        proc.kill()
+        await _remove(name)
+        # Removing the container usually ends the client too.
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
         await proc.wait()
         raise ToolError(f"Timed out after {ctx.settings.shell_timeout_seconds}s") from None
     text = out.decode("utf-8", errors="replace")
     if len(text) > MAX_OUTPUT:
         text = text[:MAX_OUTPUT] + "\n[truncated]"
     return f"exit code {proc.returncode}\n{text}"
+
+
+async def _remove(name: str) -> None:
+    """Stop and delete the container (the command inside it, not just the client)."""
+    rm = await asyncio.create_subprocess_exec(
+        "docker", "rm", "-f", name,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )  # fmt: skip
+    try:
+        await asyncio.wait_for(rm.wait(), 30)
+    except TimeoutError:
+        rm.kill()
 
 
 SHELL_RUN = ToolSpec(

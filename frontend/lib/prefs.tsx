@@ -88,6 +88,20 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void reload();
   }, [reload]);
+  // The owner may lock or change a setting at any time: look again when the tab comes
+  // back into view, and every two minutes while it is open. (The server applies their
+  // change at once either way; this keeps what the screen shows in step.)
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") void change(() => api.prefs()).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", again);
+    const timer = window.setInterval(again, 120_000);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      window.clearInterval(timer);
+    };
+  }, [change]);
 
   const item = useCallback((key: string) => prefs?.items.find((i) => i.key === key), [prefs]);
   const get = useCallback(

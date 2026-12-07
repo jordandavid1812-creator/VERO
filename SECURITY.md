@@ -251,11 +251,15 @@ shell tools. Vero disables all of that explicitly:
   realpath confinement; absolute paths, drive letters, UNC paths, `~`, `..` escapes and symlinks
   out of the workspace are rejected; writes use `O_NOFOLLOW`. Shell: each command runs in a new
   Docker container with `--network none`, read-only root, tmpfs `/tmp`, `--cap-drop ALL`,
-  `no-new-privileges`, uid 65534, pid/memory/CPU limits and a timeout; a destructive-command
+  `no-new-privileges`, never root (the API's own non-root user on Linux, so the workspace stays
+  its own; otherwise uid 65534), pid/memory/CPU limits and a timeout. When the time runs out
+  the container itself is removed by name, not just the `docker` client. A destructive-command
   denylist is extra defense only. Both have risk "exec", which asks in every mode.
   *Tests:* `test_path_confinement`, `test_symlink_escape_is_blocked` (skipped on Windows when
   symlinks are not permitted), `test_file_tools_roundtrip`, `test_shell_sandbox_flags`,
-  `test_shell_denylist`.
+  `test_shell_denylist`, and against real Docker (`test_shell_live.py`): no capabilities, no
+  network, read-only root and non-executable `/tmp`, only `/workspace` lasts, limits applied,
+  and `test_timeout_stops_the_container`.
 - ✅ (M6) **MCP connections.** Only the operator can add one, in `mcp.json` on the server: there
   is no API for it, and nothing a model, web page or user setting can change the file. A broken
   file starts no connection at all. Then:
@@ -523,15 +527,15 @@ shell tools. Vero disables all of that explicitly:
 - The share-link rate limit is kept in memory per API process, like the sign-in limit.
 - The look cookie (`vero_look`) is readable by page scripts because the page sets it; it
   holds only the three appearance values, and the server accepts only listed values from it.
-- Settings in the browser are re-read when the page loads: a lock the owner sets shows up for
-  others on their next page load or settings change (the server applies it at once).
+- A lock the owner sets is applied by the server at once; other people's screens show it when
+  their tab comes back into view, or within two minutes.
 - A connection tool's results can't be fully pinned: Vero pins the description, the input
   schema and (if declared) the output format, but the content inside that format can still
   change. It is always treated as untrusted, and the instruction tripwire is a pattern list
   that a reworded attack can get past.
-- Sampling counts ("per hour") and spending ("per day") are kept in memory, so they restart
-  when the API restarts. Every request is still in the audit log. The token cap is applied to
-  the answer's length (about 4 characters per token), not inside the model.
+- Sampling counts ("per hour") and spending ("per day") are read back from the audit log after
+  a restart (`test_sampling_limits_survive_a_restart`). The token cap is applied to the
+  answer's length (about 4 characters per token), not inside the model.
 - The MCP spec now prefers sampling through "input required" results (2026-07-28). Vero
   answers both that and the older direct requests with the same checks; the tests use the new
   form.
