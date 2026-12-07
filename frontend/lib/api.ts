@@ -142,8 +142,11 @@ export type Skill = {
   description: string;
   instructions: string;
   enabled: boolean;
-  source: "mine" | "server";
+  source: "mine" | "server" | "connection";
   updated_at: string | null;
+  // Prompts from MCP connections: which connection, and what they ask for.
+  connection?: string | null;
+  arguments?: { name: string; description: string; required: boolean }[];
 };
 export type SkillList = { available: boolean; max_items: number; items: Skill[] };
 export type SkillInput = { name: string; description: string; instructions: string };
@@ -152,8 +155,10 @@ export type SkillInput = { name: string; description: string; instructions: stri
 export type McpTool = {
   name: string;
   tool: string;
+  kind: "tool" | "prompt";
   description: string;
   input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown> | null;
   risk: Risk;
   state: "approved" | "new" | "changed";
 };
@@ -169,6 +174,14 @@ export type McpServer = {
   signed_in: boolean;
   sign_in_url: string | null;
   sandboxed: boolean;
+  sampling: {
+    mode: "ask" | "auto";
+    per_hour: number;
+    max_tokens: number;
+    max_usd_per_day: number;
+    used_this_hour: number;
+    spent_today: number;
+  } | null;
   tools: McpTool[];
   skipped: string[];
 };

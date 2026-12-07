@@ -34,6 +34,11 @@ const RISK: Record<string, string> = {
   exec: "runs actions (asks every time)",
 };
 
+function label(tool: McpTool) {
+  if (tool.kind === "prompt") return `/${tool.tool}`;
+  return TOOL_NAMES[tool.name] ?? tool.name;
+}
+
 function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onChanged: (o: McpOverview) => void }) {
   const [open, setOpen] = useState(tool.state !== "approved");
   const [busy, setBusy] = useState(false);
@@ -54,9 +59,11 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
   return (
     <li className="py-2" data-testid="mcp-tool" data-name={tool.name} data-state={tool.state}>
       <div className="flex flex-wrap items-center gap-2">
-        <code className="text-sm">{TOOL_NAMES[tool.name] ?? tool.name}</code>
+        <code className="text-sm">{label(tool)}</code>
         <span className={`rounded-full px-2 py-0.5 text-[11px] ${STATE[tool.state].cls}`}>{STATE[tool.state].text}</span>
-        <span className="text-[11px] text-zinc-500">{RISK[tool.risk] ?? tool.risk}</span>
+        <span className="text-[11px] text-zinc-500">
+          {tool.kind === "prompt" ? "started only by a person" : (RISK[tool.risk] ?? tool.risk)}
+        </span>
       </div>
       <button
         type="button"
@@ -69,9 +76,20 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
       {open && (
         <div className="mt-1 space-y-1">
           <p className="whitespace-pre-wrap text-sm text-zinc-300">{tool.description || "(no description)"}</p>
+          <p className="text-[11px] text-zinc-500">{tool.kind === "prompt" ? "Arguments" : "Input"}</p>
           <pre className="max-h-40 overflow-auto rounded-lg bg-black/25 p-2 text-[11px] text-zinc-400">
             {JSON.stringify(tool.input_schema.properties ?? {}, null, 2)}
           </pre>
+          {tool.output_schema && (
+            <>
+              <p className="text-[11px] text-zinc-500">
+                Output format (results that don&apos;t match it are refused)
+              </p>
+              <pre className="max-h-40 overflow-auto rounded-lg bg-black/25 p-2 text-[11px] text-zinc-400">
+                {JSON.stringify(tool.output_schema, null, 2)}
+              </pre>
+            </>
+          )}
         </div>
       )}
       {tool.state === "changed" && (
@@ -86,7 +104,7 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
             type="button"
             className={primary}
             disabled={busy}
-            aria-label={`Approve ${server} tool ${TOOL_NAMES[tool.name] ?? tool.name}`}
+            aria-label={`Approve ${server} ${tool.kind} ${label(tool)}`}
             onClick={() => void decide(true)}
           >
             Approve
@@ -96,7 +114,7 @@ function Tool({ server, tool, onChanged }: { server: string; tool: McpTool; onCh
             type="button"
             className={btn}
             disabled={busy}
-            aria-label={`Turn off ${server} tool ${TOOL_NAMES[tool.name] ?? tool.name}`}
+            aria-label={`Turn off ${server} ${tool.kind} ${label(tool)}`}
             onClick={() => void decide(false)}
           >
             Turn off
@@ -220,12 +238,34 @@ export function Connections() {
             </button>
           )}
           {s.error && <p className="mt-1 text-xs text-red-300">{s.error}</p>}
-          {s.tools.length > 0 && (
+          {s.sampling && (
+            <p className="mt-1 text-xs text-zinc-400" data-testid="mcp-sampling">
+              Can ask the AI model to write text, only while one of its tools runs in a chat (
+              {s.sampling.mode === "ask" ? "the person in that chat approves each request" : "without asking"}
+              ). Up to {s.sampling.per_hour} per hour and ${s.sampling.max_usd_per_day.toFixed(2)} a day; used{" "}
+              {s.sampling.used_this_hour} this hour, ${s.sampling.spent_today.toFixed(2)} today.
+            </p>
+          )}
+          {s.tools.some((t) => t.kind === "tool") && (
             <ul className="mt-2 divide-y divide-zinc-800">
-              {s.tools.map((t) => (
-                <Tool key={`${t.name}:${t.state}`} server={s.name} tool={t} onChanged={setData} />
-              ))}
+              {s.tools
+                .filter((t) => t.kind === "tool")
+                .map((t) => (
+                  <Tool key={`${t.name}:${t.state}`} server={s.name} tool={t} onChanged={setData} />
+                ))}
             </ul>
+          )}
+          {s.tools.some((t) => t.kind === "prompt") && (
+            <>
+              <p className="mt-2 text-xs font-medium text-zinc-300">Prompts (type / in a chat to use one)</p>
+              <ul className="divide-y divide-zinc-800" data-testid="mcp-prompts">
+                {s.tools
+                  .filter((t) => t.kind === "prompt")
+                  .map((t) => (
+                    <Tool key={`${t.name}:${t.state}`} server={s.name} tool={t} onChanged={setData} />
+                  ))}
+              </ul>
+            </>
           )}
           {s.skipped.length > 0 && (
             <details className="mt-1 text-xs text-zinc-500">

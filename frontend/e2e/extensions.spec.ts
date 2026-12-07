@@ -77,3 +77,41 @@ test("connections: approve a tool, then Vero can use it", async ({ page }) => {
   );
   await expect(last).toContainText("mcp_demo_echo: ERROR The tool 'mcp_demo_echo' is not available in this chat.");
 });
+
+test("connection prompt: the owner approves it, then a person starts it with /", async ({ page }) => {
+  await signIn(page, "owner");
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const server = settings.locator('[data-testid="mcp-server"][data-name="demo"]');
+  await expect(server.getByTestId("mcp-status")).toHaveText("Connected", { timeout: 30_000 });
+  const prompt = server.locator('[data-testid="mcp-tool"][data-name="@prompt/greeting"]');
+  await expect(prompt).toContainText("started only by a person");
+  if ((await prompt.getAttribute("data-state")) !== "approved") {
+    await prompt.getByRole("button", { name: "Approve demo prompt /demo-greeting" }).click();
+  }
+  await expect(server.locator('[data-testid="mcp-tool"][data-name="@prompt/greeting"]')).toHaveAttribute(
+    "data-state",
+    "approved",
+  );
+  await settings.getByRole("button", { name: "Close settings" }).click();
+
+  // It is listed under Skills, with how to use it.
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Skills" });
+  const row = panel.locator('[data-testid="skill"][data-name="demo-greeting"]');
+  await expect(row).toContainText("From demo");
+  await expect(row.getByTestId("prompt-usage")).toHaveText("Type /demo-greeting followed by the name");
+  await panel.getByRole("button", { name: "Close skills" }).click();
+
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByLabel("Model", { exact: true }).selectOption("fake:echo");
+  await page.getByLabel("Message", { exact: true }).fill("/demo-greeting Ada");
+  await page.getByRole("button", { name: "Send" }).click();
+  const last = page.locator('article[data-role="assistant"]').last();
+  await expect(last).toHaveAttribute("data-status", "complete");
+  await expect(last).toContainText("Write a warm two-line greeting for Ada.");
+  await expect(last).toContainText("from the connection 'demo'");
+});

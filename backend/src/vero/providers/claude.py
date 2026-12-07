@@ -408,13 +408,18 @@ class ClaudeProvider:
         yield TurnError("The model ended without a result.")
 
     async def complete(
-        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+        self,
+        model: str,
+        system_prompt: str,
+        prompt: str,
+        scope: StorageScope | None = None,
+        max_budget_usd: float | None = None,
     ) -> Completion:
         options = self.build_options(
             model=model,
             system_prompt=system_prompt,
             max_turns=1,
-            max_budget_usd=None,
+            max_budget_usd=max_budget_usd,
             resume=None,
             partial=False,
             scope=scope,

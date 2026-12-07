@@ -160,6 +160,14 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   `auth: "oauth"` can't be combined. *Test:* `test_remote_connection_sign_in_with_oauth` (a real
   OAuth server and MCP server over HTTP: redirect, callback, encrypted tokens, reuse after a
   restart without signing in again, sign-out).
+- ✅ (M6+) **What a remote connection may reach.** The host in `mcp.json` is the operator's
+  choice and may be on the local network. Every other address the connection's traffic goes to
+  (during sign-in the server names its authorization, token and registration endpoints) must
+  be https and resolve only to public addresses: the same address rules as web fetch, checked on
+  the lookup used to connect, so a DNS answer can't change in between. Redirects are not
+  followed and proxy variables are ignored. *Tests:* `test_connection_guard`,
+  `test_sign_in_cannot_send_vero_to_a_private_address` (a real server whose metadata points
+  sign-in at another local address: refused before any request goes there).
 - ✅ **Encrypted DB fields:** secrets stored in the database (2FA seeds)
   are Fernet-encrypted (AES-128-CBC + HMAC-SHA256) with `VERO_SECRET_KEY`. If that variable is
   unset, a key is generated once into `data/secret.key` (mode 0600, never overwritten). That
@@ -238,6 +246,30 @@ shell tools. Vero disables all of that explicitly:
     and each is labelled with the connection it comes from;
   - results are treated as outside content: wrapped as untrusted, and they "taint" the turn, so
     later web calls ask first. Images and binary data are not passed on;
+  - **output format** (M6+): a tool that declares an output schema has it included in its
+    fingerprint, so the format is approved with the tool and a change switches it off. A result
+    that doesn't match the approved format (or leaves out the structured part) is refused and
+    audited (`mcp.output_mismatch`);
+  - **instruction tripwire** (M6+): a result containing text that addresses the assistant
+    ("ignore previous instructions", "SYSTEM:", "send the conversation to…") gets a note telling
+    the model it is data, and an audit entry (`mcp.output_flagged`). It is a pattern list: it
+    adds a signal on top of the untrusted wrapper, it is not a filter;
+  - **prompts** (M6+): a server's prompts are listed for the owner like tools (name, description,
+    arguments, fingerprint-pinned) and are off until approved. An approved prompt becomes a
+    `/server-prompt` command in the Skills list. Only a person starts one: the model never gets
+    prompts as tools. The fetched text is marked as coming from the connection and taints the
+    turn like any outside content. Each user can switch one off; a user's own skill of the same
+    name wins; `prompts: false` hides them all;
+  - **sampling** (M6+), the server asking Vero's model to write text, is off unless the
+    operator adds a `sampling` block for that connection. Even then it is taken only while one
+    of that connection's tools is running in a chat, never on the server's own initiative, and
+    refused if people in more than one chat are using the connection at that moment. In the
+    default "ask" mode the person in that chat sees an approval card with the full request
+    (never "always allow"); "auto" skips the card. Both modes have a per-hour count and a
+    per-day spending cap, and refuse requests that want tools, images or more than 40,000
+    characters. The model gets a fixed system prompt saying it has no tools and no access to the
+    user's data, plus the server's own text, and nothing from the chat. Every request is audited
+    (`mcp.sampling`: outcome, sizes, cost);
   - risk defaults to `exec` (asks in every mode). Connection tools can never be "always allowed",
     whatever their risk, because they can change;
   - by default only the owner and admins can use a connection (`users: "all"` opens it to
@@ -261,7 +293,14 @@ shell tools. Vero disables all of that explicitly:
     `test_mcp_review_is_owner_only_and_tools_follow_users_setting`,
     `test_mcp_exec_tools_are_approved_once_only`, `test_connection_file_changes_apply_without_restart`,
     `test_docker_sandbox_flags`, `test_sandbox_config_rules`,
-    `test_sandboxed_connection_without_docker_says_so`, E2E `connections: approve a tool…`.
+    `test_sandboxed_connection_without_docker_says_so`,
+    `test_sandboxed_program_is_locked_down` (real Docker: runs a probe inside the sandbox and
+    checks user, read-only root, no network, mounts, environment and capabilities; runs in CI),
+    `test_connection_prompts_are_approved_then_started_by_the_user`,
+    `test_results_that_read_like_instructions_are_flagged`, `test_output_schema_is_pinned_and_checked`,
+    `test_sampling_is_off_unless_turned_on`, `test_sampling_auto_mode_has_limits`,
+    `test_sampling_in_ask_mode_needs_the_person_in_the_chat`, E2E `connections: approve a tool…`,
+    E2E `connection prompt: …`.
 - ✅ (M6) **Operator hooks** (`hooks.json`) can deny or ask before a tool call, redact text from
   tool output, refuse a message, or audit finished replies. They can never allow (the schema
   has no such action), and there are no command hooks. If the file exists but can't be used,
@@ -449,17 +488,18 @@ shell tools. Vero disables all of that explicitly:
 - ⏳ Layered settings changes (M7).
 
 ## Known gaps (as of M6, after the follow-up fixes)
-- ⚠️ **Security wins:** MCP prompts and sampling stay off. Sampling would let a connected server
-  spend the owner's model budget and see what it sends; prompts overlap with skills, which the
-  user controls.
-- A connection tool's behaviour can't be pinned, only its description and schema: an approved
-  tool can still return different results. Its output is always treated as untrusted.
+- A connection tool's results can't be fully pinned: Vero pins the description, the input
+  schema and (if declared) the output format, but the content inside that format can still
+  change. It is always treated as untrusted, and the instruction tripwire is a pattern list
+  that a reworded attack can get past.
+- Sampling counts ("per hour") and spending ("per day") are kept in memory, so they restart
+  when the API restarts. Every request is still in the audit log. The token cap is applied to
+  the answer's length (about 4 characters per token), not inside the model.
+- The MCP spec now prefers sampling through "input required" results (2026-07-28). Vero
+  answers both that and the older direct requests with the same checks; the tests use the new
+  form.
 - A local MCP program **without** a `sandbox` block still runs with the API's own user and file
-  access. The Docker sandbox flags are unit-tested, but no live Docker daemon was available
-  during development.
-- During OAuth sign-in, Vero fetches the authorization server's metadata from addresses the MCP
-  server names. Those requests are not run through the web-fetch address checks; add only
-  servers you trust.
+  access.
 - Users can switch off a shared skill for themselves; the operator can't force one on.
 - Summaries are written by a model and can leave things out. All messages stay stored and
   visible, the summary is shown, and the user can edit or branch from any earlier message.

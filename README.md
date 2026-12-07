@@ -178,6 +178,10 @@ the environment and are referenced as `${NAME}`:
       "url": "https://calendar.example.com/mcp",
       "auth": "oauth",
       "scope": "calendar.read"
+    },
+    "writer": {
+      "url": "https://writer.example.com/mcp",
+      "sampling": {"mode": "ask", "per_hour": 10, "max_usd_per_day": 0.5}
     }
   }
 }
@@ -186,7 +190,9 @@ the environment and are referenced as `${NAME}`:
 Options: `command`/`args`/`env`/`cwd` (local program) or `url`/`headers` (remote server);
 `tools` (only these are offered), `risk` (default `exec`: asks every time) and `tool_risk`,
 `users` (`owners` = owner and admins, the default; `all`), `timeout_seconds`, `enabled`,
-`resources` (default `true`: the server's resources are offered as a "list" and a "read" tool).
+`resources` (default `true`: the server's resources are offered as a "list" and a "read" tool),
+`prompts` (default `true`: the server's prompts become `/connection-prompt` commands once the
+owner approves each one; only a person can start one, the model can't).
 A local program gets only the variables listed in `env` plus a few harmless system ones.
 
 - `sandbox` (local programs): runs the program in Docker with no network, a read-only root,
@@ -199,6 +205,17 @@ A local program gets only the variables listed in `env` plus a few harmless syst
   in a new tab and sends you back to Vero. Tokens are stored encrypted; **Sign out** forgets
   them. Set `VERO_PUBLIC_ORIGIN` to the address you open Vero at, since the service sends the
   browser back to `<origin>/api/mcp/oauth/callback`.
+- `sampling` (off unless given): lets the connection ask Vero's AI model to write text, which
+  uses your model budget. It is only taken while one of the connection's tools is running in a
+  chat. Options: `mode` (`ask`, the default: the person in that chat approves each request on
+  an approval card; `auto`: no card), `model` (a Vero model id; default `VERO_DEFAULT_MODEL`),
+  `max_tokens` (1000), `per_hour` (10), `max_usd_per_day` (0.5). The model gets only the
+  server's request, no tools and nothing from your chats.
+
+Addresses a remote server names during sign-in must be https and public; only the host you
+wrote in `url` may be on your own network. A tool that declares an output format has it shown
+for review and checked on every result. Results that read like instructions to the assistant are
+marked as data and recorded in the audit log.
 
 Changes to `mcp.json` and `hooks.json` are picked up within a few seconds (or press **Reload
 files**); no restart needed. Then, in Settings → **Connections**, the owner reads

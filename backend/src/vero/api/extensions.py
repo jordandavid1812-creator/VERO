@@ -64,11 +64,27 @@ def list_skills(
 ) -> SkillListOut:
     settings = request.app.state.settings
     items = sk.list_skills(db, user.id, settings) if settings.enable_skills else []
-    return SkillListOut(
-        available=settings.enable_skills,
-        max_items=sk.MAX_PER_USER,
-        items=[_out(v) for v in items],
-    )
+    out = [_out(v) for v in items]
+    taken = {v.name for v in items}
+    off = set(user.disabled_skills or [])
+    mcp = getattr(request.app.state, "mcp", None)
+    for p in mcp.prompts_for(user.role) if mcp is not None else []:
+        if p.command in taken:
+            continue  # a skill of the same name wins
+        out.append(
+            SkillOut(
+                id=None,
+                name=p.command,
+                description=p.description or f"Prompt from the connection {p.server}",
+                instructions="",
+                enabled=p.command not in off,
+                source="connection",
+                updated_at=None,
+                connection=p.server,
+                arguments=p.arguments,
+            )
+        )
+    return SkillListOut(available=settings.enable_skills, max_items=sk.MAX_PER_USER, items=out)
 
 
 @router.post("/skills", response_model=SkillOut, status_code=201)
@@ -119,13 +135,30 @@ def toggle_shared_skill(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> SkillOut:
-    """Switch a skill shared by the server operator on or off, for this user only."""
+    """Switch a skill shared by the server operator (or a connection's prompt) on or off,
+    for this user only."""
     settings = request.app.state.settings
     shared = next((s for s in sk.server_skills(settings.skills_path) if s.name == name), None)
-    if shared is None:
+    mcp = getattr(request.app.state, "mcp", None)
+    prompt = None
+    if shared is None and mcp is not None:
+        prompt = next((p for p in mcp.prompts_for(user.role) if p.command == name), None)
+    if shared is None and prompt is None:
         raise HTTPException(404, "Skill not found")
     sk.set_shared_enabled(db, user, name, body.enabled)
     db.commit()
+    if prompt is not None:
+        return SkillOut(
+            id=None,
+            name=prompt.command,
+            description=prompt.description,
+            instructions="",
+            enabled=body.enabled,
+            source="connection",
+            updated_at=None,
+            connection=prompt.server,
+            arguments=prompt.arguments,
+        )
     view = next(v for v in sk.list_skills(db, user.id, settings) if v.name == name)
     return _out(view)
 

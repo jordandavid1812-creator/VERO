@@ -123,7 +123,12 @@ class ChatProvider(Protocol):
     def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]: ...
 
     async def complete(
-        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+        self,
+        model: str,
+        system_prompt: str,
+        prompt: str,
+        scope: StorageScope | None = None,
+        max_budget_usd: float | None = None,
     ) -> Completion:
         """One-shot, tool-less completion (used for titles)."""
         ...

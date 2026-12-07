@@ -8,7 +8,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -236,6 +236,9 @@ class ChatService:
             # Operator rules for messages (hooks.json). A retry sends a message that
             # was already accepted.
             await self.hooks.run_prompt(content)  # HookBlocked
+        connection_prompt = await self._connection_prompt(
+            user_id, conversation_id, content, retry_of
+        )  # PromptError
         prep = self._prepare(
             user_id,
             conversation_id,
@@ -244,9 +247,45 @@ class ChatService:
             attachment_ids or [],
             parent_id=parent_id,
             retry_of=retry_of,
+            connection_prompt=connection_prompt,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
+
+    async def _connection_prompt(
+        self, user_id: str, conversation_id: str, content: str, retry_of: int | None
+    ) -> str | None:
+        """The model's message if this one starts with the /command of a connection
+        prompt (and no skill of the same name is in the way); None otherwise."""
+        if self.mcp is None:
+            return None
+        with self.db.session() as db:
+            if retry_of is not None:
+                content = self._retry_text(db, user_id, conversation_id, retry_of)
+            command = slash_skill(content)
+            if command is None:
+                return None
+            user = db.get(User, user_id)
+            if user is None or command in (user.disabled_skills or []):
+                return None
+            if any(s.name == command for s in usable_skills(db, user_id, self.settings)):
+                return None
+            role = user.role
+        rest = content.strip()[len(command) + 1 :]
+        return cast(str | None, await self.mcp.expand_prompt(role, command, rest))
+
+    @staticmethod
+    def _retry_text(db: Session, user_id: str, conversation_id: str, retry_of: int) -> str:
+        msg = db.scalar(
+            select(Message).where(
+                Message.id == retry_of,
+                Message.conversation_id == conversation_id,
+                Message.user_id == user_id,
+            )
+        )
+        if msg is not None and msg.role == "assistant" and msg.parent_id:
+            msg = db.get(Message, msg.parent_id)
+        return msg.content if msg is not None and msg.role == "user" else ""
 
     def _prepare(
         self,
@@ -258,6 +297,7 @@ class ChatService:
         *,
         parent_id: int | None = CURRENT_BRANCH,
         retry_of: int | None = None,
+        connection_prompt: str | None = None,
     ) -> dict[str, Any]:
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
@@ -340,7 +380,12 @@ class ChatService:
                 system_extra += skills_block(skills)
             model_content = content
             invoked = slash_skill(content)
-            if invoked is not None:
+            if connection_prompt is not None:
+                # A connection's prompt: its text is outside content.
+                model_content = connection_prompt
+                if runtime is not None:
+                    runtime.tainted = True
+            elif invoked is not None:
                 skill = next((k for k in skills if k.name == invoked), None)
                 if skill is not None:
                     # The instructions travel with this message, not the system prompt: a

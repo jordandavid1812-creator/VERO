@@ -466,9 +466,12 @@ class SkillOut(BaseModel):
     description: str
     instructions: str
     enabled: bool
-    # mine: the user's own (editable); server: shared by the server operator (read-only)
-    source: Literal["mine", "server"]
+    # mine: the user's own (editable); server: shared by the server operator (read-only);
+    # connection: a prompt offered by an MCP connection (approved by the owner)
+    source: Literal["mine", "server", "connection"]
     updated_at: datetime | None
+    connection: str | None = None
+    arguments: list[dict[str, Any]] = []
 
 
 class SkillListOut(BaseModel):
@@ -486,10 +489,21 @@ class McpApprovalIn(In):
 class McpToolOut(BaseModel):
     name: str
     tool: str
+    kind: Literal["tool", "prompt"] = "tool"
     description: str
     input_schema: dict[str, Any]
+    output_schema: dict[str, Any] | None = None
     risk: str
     state: Literal["approved", "new", "changed"]
+
+
+class McpSamplingOut(BaseModel):
+    mode: Literal["ask", "auto"]
+    per_hour: int
+    max_tokens: int
+    max_usd_per_day: float
+    used_this_hour: int
+    spent_today: float
 
 
 class McpServerOut(BaseModel):
@@ -504,6 +518,7 @@ class McpServerOut(BaseModel):
     signed_in: bool
     sign_in_url: str | None
     sandboxed: bool
+    sampling: McpSamplingOut | None = None
     tools: list[McpToolOut]
     skipped: list[str]
 

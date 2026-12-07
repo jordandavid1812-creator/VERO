@@ -144,7 +144,7 @@ def create_app(
     app.state.secret_box = load_secret_box(settings)
     hooks, app.state.hooks_status = build_hooks(settings.hooks_config_path, db)
     app.state.hooks_signature = _signature(settings.hooks_config_path)
-    app.state.mcp = McpManager(settings, db, box=app.state.secret_box)
+    app.state.mcp = McpManager(settings, db, box=app.state.secret_box, registry=registry)
     app.state.chat = ChatService(
         db, registry, settings, hooks=hooks, knowledge=app.state.knowledge, mcp=app.state.mcp
     )

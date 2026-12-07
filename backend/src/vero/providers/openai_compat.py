@@ -139,7 +139,12 @@ class OpenAICompatProvider:
         yield TurnDone(text="".join(parts))
 
     async def complete(
-        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+        self,
+        model: str,
+        system_prompt: str,
+        prompt: str,
+        scope: StorageScope | None = None,
+        max_budget_usd: float | None = None,
     ) -> Completion:
         body = {
             "model": model,

@@ -106,8 +106,17 @@ class FakeProvider:
         yield TurnDone(text=reply, cost_usd=0.0)
 
     async def complete(
-        self, model: str, system_prompt: str, prompt: str, scope: StorageScope | None = None
+        self,
+        model: str,
+        system_prompt: str,
+        prompt: str,
+        scope: StorageScope | None = None,
+        max_budget_usd: float | None = None,
     ) -> Completion:
+        if "asked for it" in system_prompt:
+            # Sampling: echo the last request line, so tests can see the round trip.
+            last = prompt.rsplit("[user]\n", 1)[-1].split("\n\n(Answer", 1)[0]
+            return Completion(text=f"Model says: {last[:200]}", cost_usd=0.001)
         if "<transcript>" in prompt:
             # Summary: the user's lines, so tests can see what was folded in.
             said = [

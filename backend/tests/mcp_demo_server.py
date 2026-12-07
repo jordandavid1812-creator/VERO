@@ -31,6 +31,10 @@ def build(variant: str = "") -> MCPServer:
     def broken() -> str:
         raise ToolError("this tool is broken")
 
+    @app.prompt(description="Greet someone warmly.")
+    def greeting(name: str) -> str:
+        return f"Write a warm two-line greeting for {name}."
+
     @app.tool(description="Shows which secrets the program can see.")
     def env_names() -> str:
         return ",".join(sorted(k for k in os.environ if k.endswith("_KEY") or k == "DEMO_TOKEN"))

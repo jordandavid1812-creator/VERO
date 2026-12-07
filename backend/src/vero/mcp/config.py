@@ -86,6 +86,24 @@ def parse_volume(item: str) -> tuple[str, str, bool]:
     return host, target, read_only
 
 
+class Sampling(BaseModel):
+    """Let the connection ask Vero's model to write text for it (MCP "sampling").
+
+    Off unless this block is present. Even then a request is taken only while one of the
+    connection's tools is running in a chat: the server can't spend the model budget on
+    its own. In "ask" mode the person in that chat approves each request there.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["ask", "auto"] = "ask"
+    # A Vero model id ("claude:claude-sonnet-5-5"); default: the server's default model.
+    model: str | None = Field(default=None, max_length=200)
+    max_tokens: int = Field(default=1000, ge=1, le=8000)
+    per_hour: int = Field(default=10, ge=1, le=200)
+    max_usd_per_day: float = Field(default=0.5, gt=0, le=100)
+
+
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -105,6 +123,10 @@ class ServerConfig(BaseModel):
     sandbox: Sandbox | None = None
     # Offer the server's resources (as two tools: list and read), if it has any.
     resources: bool = True
+    # Offer the server's prompts as /commands (each approved by the owner first).
+    prompts: bool = True
+    # Off unless given: see Sampling.
+    sampling: Sampling | None = None
 
     enabled: bool = True
     # Risk class for every tool of this connection unless tool_risk says otherwise. The

@@ -82,6 +82,8 @@ class ToolRuntime:
         # Set once outside content (web pages, documents, attachments) entered this turn.
         self.tainted = False
         self._sink: Callable[[ProviderEvent], None] | None = None
+        # Lets a tool ask the person in this chat (e.g. a connection's sampling request).
+        ctx.extra["ask"] = self.ask_user
 
     # -- events ----------------------------------------------------------------------
     def bind(self, sink: Callable[[ProviderEvent], None]) -> None:
@@ -164,6 +166,10 @@ class ToolRuntime:
         action = "tool.approved" if decision == "allow" else "tool.rejected"
         self._audit(action, tool, args, approval=p.id, decision=decision)
         return decision
+
+    async def ask_user(self, label: str, args: dict[str, Any]) -> bool:
+        """Show an approval card for something that is not a tool call of its own."""
+        return await self._ask(label, args, None) == "allow"
 
     def approval_kind(self, tool: str) -> tuple[str, bool]:
         """(risk, once_only) for the approval card. Unknown tools count as the riskiest."""

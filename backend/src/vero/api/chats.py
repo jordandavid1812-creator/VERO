@@ -25,6 +25,7 @@ from vero.api.schemas import (
     SearchHitOut,
     SendIn,
 )
+from vero.mcp.manager import PromptError
 from vero.models import Conversation, Message, Preset, User, utcnow
 from vero.providers.registry import UnknownModelError
 from vero.services.branches import path_to, sibling_ids
@@ -245,7 +246,7 @@ async def _turn_response(
         events = await request.app.state.chat.run_turn(
             user.id, cid, content, model, attachments, parent_id=parent_id, retry_of=retry_of
         )
-    except (AttachmentError, BranchError, HookBlocked) as exc:
+    except (AttachmentError, BranchError, HookBlocked, PromptError) as exc:
         raise HTTPException(400, str(exc)) from None
     except ConversationNotFoundError:
         raise HTTPException(404, "Chat not found") from None

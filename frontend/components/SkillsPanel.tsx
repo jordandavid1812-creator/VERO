@@ -146,11 +146,28 @@ function SkillRow({ skill, onChanged }: { skill: Skill; onChanged: () => void })
             {skill.source === "server" && (
               <span className="vero-chip rounded-full px-2 py-0.5 text-[11px] text-zinc-400">Shared by the server</span>
             )}
+            {skill.source === "connection" && (
+              <span className="vero-chip rounded-full px-2 py-0.5 text-[11px] text-zinc-400">
+                From {skill.connection}
+              </span>
+            )}
             {!skill.enabled && (
               <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-400">Off</span>
             )}
           </div>
           <p className="mt-0.5 text-sm text-zinc-400">{skill.description}</p>
+          {skill.source === "connection" ? (
+            <p className="mt-1 text-xs text-zinc-500" data-testid="prompt-usage">
+              {(skill.arguments ?? []).length === 0
+                ? `Type /${skill.name}`
+                : (skill.arguments ?? []).length === 1
+                  ? `Type /${skill.name} followed by the ${skill.arguments![0].name}`
+                  : `Type /${skill.name} ${skill.arguments!.map((a) => `${a.name}=…`).join(" ")}` +
+                    (skill.arguments!.some((a) => !a.required)
+                      ? ` (optional: ${skill.arguments!.filter((a) => !a.required).map((a) => a.name).join(", ")})`
+                      : "")}
+            </p>
+          ) : (
           <button
             type="button"
             className="mt-1 text-xs text-zinc-500 hover:underline"
@@ -159,13 +176,14 @@ function SkillRow({ skill, onChanged }: { skill: Skill; onChanged: () => void })
           >
             {open ? "Hide instructions" : "Show instructions"}
           </button>
-          {open && (
+          )}
+          {open && skill.source !== "connection" && (
             <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-black/20 p-2 text-xs">
               {skill.instructions}
             </pre>
           )}
         </div>
-        {skill.source === "server" && (
+        {(skill.source === "server" || skill.source === "connection") && (
           <label className="flex shrink-0 items-center gap-1 text-xs">
             <input
               type="checkbox"
@@ -238,6 +256,7 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
   };
   const mine = data?.items.filter((s) => s.source === "mine") ?? [];
   const shared = data?.items.filter((s) => s.source === "server") ?? [];
+  const prompts = data?.items.filter((s) => s.source === "connection") ?? [];
 
   return (
     <div
@@ -308,6 +327,19 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
                 <h3 className="text-sm font-medium">Shared by the server</h3>
                 <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
                   {shared.map((s) => (
+                    <SkillRow key={s.name} skill={s} onChanged={changed} />
+                  ))}
+                </ul>
+              </section>
+            )}
+            {prompts.length > 0 && (
+              <section aria-label="Prompts from connections">
+                <h3 className="text-sm font-medium">From connections</h3>
+                <p className="text-xs text-zinc-500">
+                  Prompts offered by connected services and approved by the owner. Their text comes from the service.
+                </p>
+                <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {prompts.map((s) => (
                     <SkillRow key={s.name} skill={s} onChanged={changed} />
                   ))}
                 </ul>

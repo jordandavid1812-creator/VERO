@@ -145,7 +145,7 @@ def test_mcp_tools_need_owner_approval_and_are_pinned(mcp_app: FastAPI) -> None:
     for c in start_owner(app):
         srv = wait_status(c, "demo", "ready")
         tools = {t["name"]: t for t in srv["tools"]}
-        assert set(tools) == {"add", "echo", "broken", "env_names"}
+        assert set(tools) == {"add", "echo", "broken", "env_names", "@prompt/greeting"}
         assert all(t["state"] == "new" for t in tools.values())
         assert tools["add"]["tool"] == "mcp_demo_add"
         assert tools["env_names"]["risk"] == "exec"  # the default for a connection

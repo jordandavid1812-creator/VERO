@@ -42,6 +42,8 @@ function subject(step: Pick<ToolStep, "name" | "input">): string {
 export function toolLabel(name: string): string {
   // Tools from the operator's MCP connections: mcp_<connection>_<tool>.
   if (name.startsWith("mcp_")) {
+    const sampling = /^mcp_(.+)__sampling$/.exec(name);
+    if (sampling) return `let the connection ${sampling[1].replace(/_/g, " ")} use the AI model (uses your budget)`;
     const res = /^mcp_(.+)__resources_(list|read)$/.exec(name);
     if (res) return `${res[2] === "list" ? "Listed" : "Read"} resources of ${res[1].replace(/_/g, " ")}`;
     return `Connection tool: ${name.slice(4).replace(/_/g, " ")}`;
