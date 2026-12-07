@@ -101,6 +101,16 @@ class Settings(BaseSettings):
     shell_memory: str = Field(default="512m", pattern=r"^[0-9]+[kmg]$")
     shell_cpus: str = Field(default="1", pattern=r"^[0-9]+(\.[0-9]+)?$")
 
+    # -- memory (M4) -------------------------------------------------------------------
+    # Long-term memory. The model can only *propose* memories; the user approves each one.
+    enable_memory: bool = True
+    # Saved memories per user, and proposals waiting for review.
+    memory_max_items: int = Field(default=300, ge=1, le=5_000)
+    memory_max_pending: int = Field(default=20, ge=1, le=200)
+    # Characters of saved memories put into each conversation (newest first); the rest
+    # are reachable through memory_search.
+    memory_prompt_chars: int = Field(default=6_000, ge=500, le=50_000)
+
     # -- knowledge (M3) ----------------------------------------------------------------
     upload_max_bytes: int = Field(default=25_000_000, ge=10_000, le=200_000_000)
     # Total stored upload bytes per user.

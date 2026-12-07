@@ -72,7 +72,10 @@ class OpenAICompatProvider:
     @staticmethod
     def _messages(req: ChatRequest) -> list[dict[str, str]]:
         msgs: list[dict[str, Any]] = [
-            {"role": "system", "content": req.system_prompt or DEFAULT_SYSTEM_PROMPT}
+            {
+                "role": "system",
+                "content": (req.system_prompt or DEFAULT_SYSTEM_PROMPT) + req.system_extra,
+            }
         ]
         msgs += [{"role": t.role, "content": t.content} for t in req.history]
         if req.images:

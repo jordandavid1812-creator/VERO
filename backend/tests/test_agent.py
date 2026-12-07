@@ -21,7 +21,12 @@ from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext, ToolError
 from vero.agent.tools.calculator import calculate
 from vero.agent.tools.files import PathEscapeError, confine
-from vero.agent.tools.registry import ALL_TOOLS, operator_tools, tools_for_chat
+from vero.agent.tools.registry import (
+    ALL_TOOLS,
+    MEMORY_TOOL_NAMES,
+    operator_tools,
+    tools_for_chat,
+)
 from vero.agent.tools.shell import ShellArgs, build_docker_args, denied_reason
 from vero.config import Settings
 from vero.net.search import BraveSearch, SearchHit, SearxngSearch, TavilySearch
@@ -270,7 +275,7 @@ def test_operator_and_preset_tool_sets(settings: Settings) -> None:
     assert not {"files_write", "shell_run", "web_search"} & set(offered)
     # A preset can narrow the set but never add a tool the operator has not enabled.
     chosen = tools_for_chat(settings, ["calculator", "shell_run"])
-    assert list(chosen) == ["calculator"]
+    assert set(chosen) == {"calculator", *MEMORY_TOOL_NAMES}
     on = settings.model_copy(update={"enable_file_tools": True})
     assert "files_write" in operator_tools(on)
 

@@ -17,6 +17,7 @@ import {
   uploadFile,
   type Chat,
   type Doc,
+  type Memory,
   type Message,
   type Passage,
   type ModelInfo,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/api";
 import Markdown from "./Markdown";
 import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
+import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
@@ -36,7 +38,7 @@ type Props = { user: User; onLogout: () => void; onAccountDeleted: () => void };
 const STARTERS = [
   { title: "Plan my day", hint: "From my to-dos and reminders", prompt: "Look at my to-dos and reminders and suggest a plan for today." },
   { title: "Read a web page", hint: "Summarize a link for me", prompt: "Summarize this page in five bullet points: " },
-  { title: "Remember something", hint: "Save a note", prompt: "Save a note titled \"Ideas\" with: " },
+  { title: "Remember something", hint: "About you, in every chat", prompt: "Please remember that I " },
   { title: "Add a reminder", hint: "A to-do with a time", prompt: "Remind me tomorrow at 9am to " },
 ];
 
@@ -83,6 +85,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memories, setMemories] = useState<Memory[]>([]);
   // Files attached to the message being written (uploaded to the chat already).
   const [pending, setPending] = useState<Doc[]>([]);
   const [uploading, setUploading] = useState(0);
@@ -99,6 +103,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
 
   const loadChats = useCallback(async () => setChats(await api.chats()), []);
   const loadPresets = useCallback(async () => setPresets(await api.presets()), []);
+  const loadMemories = useCallback(async () => {
+    try {
+      setMemories((await api.memories()).items);
+    } catch {
+      // Memory is optional; the panel shows errors when opened.
+    }
+  }, []);
+  const toReview = memories.filter((m) => m.status === "pending");
 
   useEffect(() => {
     void (async () => {
@@ -106,12 +118,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         const m = await api.models();
         setModels(m.models);
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets]);
+  }, [loadChats, loadPresets, loadMemories]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -335,7 +347,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               sources: ev.data.sources ?? [],
             }));
             setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
-            setAnnounce("Vero has replied.");
+            if (ev.data.memory_proposals?.length) {
+              void loadMemories();
+              setAnnounce("Vero has replied and suggested something to remember. Review it below the reply.");
+            } else setAnnounce("Vero has replied.");
           } else if (ev.event === "error") {
             patchDraft((d) => ({ ...d, status: "error" }));
             setError(ev.data.message);
@@ -428,33 +443,53 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         aria-label="Chats"
         data-open={sidebarOpen}
       >
-        <div className="flex items-center gap-2 p-3">
+        <div className="space-y-2 p-3">
           <button
             onClick={newChat}
             aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
             title="New chat (Ctrl+Shift+O)"
-            className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white"
+            className="w-full rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white"
           >
             + New chat
           </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setPresetsOpen(true);
-            }}
-            className="rounded-lg border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700"
-          >
-            Presets
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setKnowledgeOpen(true);
-            }}
-            className="rounded-lg border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700"
-          >
-            Knowledge
-          </button>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              onClick={() => {
+                setSidebarOpen(false);
+                setPresetsOpen(true);
+              }}
+              className="rounded-lg border border-zinc-300 px-2 py-2 text-sm dark:border-zinc-700"
+            >
+              Presets
+            </button>
+            <button
+              onClick={() => {
+                setSidebarOpen(false);
+                setKnowledgeOpen(true);
+              }}
+              className="rounded-lg border border-zinc-300 px-2 py-2 text-sm dark:border-zinc-700"
+            >
+              Knowledge
+            </button>
+            <button
+              onClick={() => {
+                setSidebarOpen(false);
+                setMemoryOpen(true);
+              }}
+              aria-label={toReview.length ? `Memory, ${toReview.length} to review` : "Memory"}
+              className="relative rounded-lg border border-zinc-300 px-2 py-2 text-sm dark:border-zinc-700"
+            >
+              Memory
+              {toReview.length > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-amber-500 px-1 text-center text-xs font-semibold text-white"
+                >
+                  {toReview.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
         <div className="px-3 pb-2">
           <input
@@ -690,6 +725,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 )}
               </article>
             ))}
+            {activeId && toReview.some((m) => m.conversation_id === activeId) && (
+              <section aria-label="Memory suggestions" className="space-y-2">
+                {toReview
+                  .filter((m) => m.conversation_id === activeId)
+                  .map((m) => (
+                    <MemorySuggestion key={m.id} memory={m} onDone={() => void loadMemories()} />
+                  ))}
+              </section>
+            )}
             <div ref={bottomRef} />
           </div>
           {!following && messages.length > 0 && (
@@ -819,6 +863,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         />
       )}
       {knowledgeOpen && <KnowledgePanel onClose={() => setKnowledgeOpen(false)} />}
+      {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
       {passage && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-label="Source passage">
           <div className="max-h-[85%] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-5 dark:bg-zinc-900 sm:rounded-2xl">

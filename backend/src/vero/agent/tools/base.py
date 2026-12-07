@@ -61,6 +61,8 @@ class ToolSpec:
     # Output comes from outside the user's own data (web pages, uploaded documents).
     # Once such content is in a turn, outbound web calls need approval (see runtime).
     external_content: bool = False
+    # Ask the user every time, whatever the mode or rules say (and never "always allow").
+    always_ask: bool = False
 
     def input_schema(self) -> dict[str, Any]:
         schema = self.args.model_json_schema()

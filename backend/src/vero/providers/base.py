@@ -53,6 +53,8 @@ class ChatRequest:
     # Tool runtime for this turn (None: no tools). Typed loosely to avoid an import cycle.
     runtime: Any = None
     images: list[ImageInput] = field(default_factory=list)
+    # Appended to the system prompt (e.g. the user's saved memories).
+    system_extra: str = ""
 
 
 @dataclass(frozen=True)

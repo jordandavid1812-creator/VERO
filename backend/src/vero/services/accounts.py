@@ -18,6 +18,7 @@ from vero.models import (
     Conversation,
     Document,
     KnowledgeBase,
+    Memory,
     Message,
     Preset,
     User,
@@ -29,7 +30,7 @@ from vero.services.transcripts import purge_user
 log = logging.getLogger("vero.accounts")
 
 EXPORT_FORMAT = "vero-export"
-EXPORT_VERSION = 2
+EXPORT_VERSION = 3
 
 
 def totp_enabled(user: User) -> bool:
@@ -112,6 +113,9 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             select(Document).where(Document.user_id == user.id).order_by(Document.created_at)
         )
     )
+    memories = db.scalars(
+        select(Memory).where(Memory.user_id == user.id).order_by(Memory.created_at)
+    )
     audit = db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id))
     return {
         "format": EXPORT_FORMAT,
@@ -123,6 +127,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             "role": user.role,
             "created_at": _iso(user.created_at),
             "totp_enabled": totp_enabled(user),
+            "memory_enabled": user.memory_enabled,
         },
         "presets": [
             {
@@ -178,6 +183,19 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 ),
             }
             for d in docs
+        ],
+        "memories": [
+            {
+                "id": m.id,
+                "content": m.content,
+                "status": m.status,
+                "source": m.source,
+                "flagged": m.flagged,
+                "conversation_id": m.conversation_id,
+                "created_at": _iso(m.created_at),
+                "updated_at": _iso(m.updated_at),
+            }
+            for m in memories
         ],
         "audit_log": [
             {"action": a.action, "detail": a.detail, "created_at": _iso(a.created_at)}

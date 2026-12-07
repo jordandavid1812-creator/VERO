@@ -21,6 +21,9 @@ const LABELS: Record<string, string> = {
   files_read: "Read a file",
   files_write: "Wrote a file",
   shell_run: "Ran a command",
+  memory_propose: "Suggested a memory",
+  memory_search: "Searched memories",
+  memory_forget: "Forget a memory",
   Agent: "Asked a helper",
 };
 
@@ -179,10 +182,10 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
     >
       <div className="mb-1 font-medium">
         Vero wants to: {toolLabel(approval.tool)}
-        {subject({ name: approval.tool, input: approval.input }) && (
+        {(approval.summary || subject({ name: approval.tool, input: approval.input })) && (
           <span className="font-normal text-zinc-600 dark:text-zinc-400">
             {" "}
-            — {subject({ name: approval.tool, input: approval.input })}
+            — {approval.summary || subject({ name: approval.tool, input: approval.input })}
           </span>
         )}
       </div>
@@ -212,8 +215,8 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
         >
           Deny
         </button>
-        {/* No standing permission for commands and file writes: those always ask. */}
-        {approval.risk !== "exec" && (
+        {/* No standing permission for commands, file writes or forgetting: those always ask. */}
+        {approval.risk !== "exec" && !approval.once_only && (
           <button
             type="button"
             disabled={busy}

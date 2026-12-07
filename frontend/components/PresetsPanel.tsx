@@ -20,7 +20,11 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
   const [available, setAvailable] = useState<ToolInfo[]>([]);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   useEffect(() => {
-    api.toolSettings().then((t) => setAvailable(t.tools)).catch(() => setAvailable([]));
+    // Memory is switched on or off for the whole account (Memory panel), not per preset.
+    api
+      .toolSettings()
+      .then((t) => setAvailable(t.tools.filter((x) => !x.name.startsWith("memory_"))))
+      .catch(() => setAvailable([]));
     api.knowledgeBases().then(setKbs).catch(() => setKbs([]));
   }, []);
 

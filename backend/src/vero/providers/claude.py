@@ -281,6 +281,7 @@ class ClaudeProvider:
         system_prompt = request.system_prompt or DEFAULT_SYSTEM_PROMPT
         if has_tools:
             system_prompt += TOOLS_GUIDANCE
+        system_prompt += request.system_extra
         options = self.build_options(
             model=request.model,
             system_prompt=system_prompt,

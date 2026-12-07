@@ -115,6 +115,7 @@ class ExportOut(BaseModel):
     conversations: list[dict[str, Any]]
     knowledge_bases: list[dict[str, Any]] = []
     documents: list[dict[str, Any]] = []
+    memories: list[dict[str, Any]] = []
     audit_log: list[dict[str, Any]]
 
 
@@ -349,3 +350,36 @@ class StorageOut(BaseModel):
     upload_max_bytes: int
     accepted: list[str]
     vector_search: bool
+
+
+# -- memory (M4) ------------------------------------------------------------------------
+class MemoryIn(In):
+    content: str = Field(min_length=1, max_length=600)
+
+
+class MemoryApproveIn(In):
+    # Optional edited text; omitted means "save as suggested".
+    content: str | None = Field(default=None, min_length=1, max_length=600)
+
+
+class MemorySettingsIn(In):
+    enabled: bool
+
+
+class MemoryOut(BaseModel):
+    id: str
+    content: str
+    status: Literal["pending", "active"]
+    source: Literal["user", "assistant"]
+    flagged: bool
+    conversation_id: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoryListOut(BaseModel):
+    # available: the server offers memory at all (VERO_ENABLE_MEMORY).
+    available: bool
+    enabled: bool
+    max_items: int
+    items: list[MemoryOut]

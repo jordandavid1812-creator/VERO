@@ -133,6 +133,8 @@ class ToolRuntime:
             # through a URL. A blanket "trusted" mode is not enough; ask. An explicit
             # allow rule (e.g. for one domain) still applies.
             d = Decision("ask", "taint", "outside content is in this conversation")
+        if spec.always_ask and d.effect == "allow":
+            d = Decision("ask", "always_ask", "this tool always asks")
         if d.effect == "deny":
             self._audit("tool.denied", tool, args, source=d.source)
             return False, f"Not allowed: {d.reason or 'blocked by your permission settings'}."
@@ -185,6 +187,8 @@ class ToolRuntime:
         self._authorized[k] -= 1
         spec = self.tools[tool]
         parsed = spec.args.model_validate(args)
+        # Lets tools know whether outside content is already in this turn.
+        self.ctx.extra["tainted"] = self.tainted
         is_error = False
         try:
             out = await asyncio.wait_for(spec.handler(self.ctx, parsed), timeout=TOOL_TIMEOUT)

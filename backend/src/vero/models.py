@@ -46,6 +46,8 @@ class User(Base):
     recovery_codes: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Tool permission mode: read_only | ask | trusted (see agent/permissions.py).
     permission_mode: Mapped[str] = mapped_column(String(16), default="ask")
+    # Long-term memory on/off (M4). Off: memories are neither used nor proposed.
+    memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class AuthSession(Base):
@@ -268,3 +270,28 @@ class Chunk(Base):
     text: Mapped[str] = mapped_column(Text)
     # float32 little-endian vector, or None when embeddings are off.
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+
+class Memory(Base):
+    """Something the user wants Vero to remember across chats.
+
+    status "pending" is a proposal from the model that the user has not reviewed yet;
+    only "active" memories are ever shown to the model. Proposals that came after the
+    model read outside content (web pages, documents) are flagged for extra care.
+    """
+
+    __tablename__ = "memories"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    content: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16))  # pending | active
+    source: Mapped[str] = mapped_column(String(16))  # user | assistant
+    flagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

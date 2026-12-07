@@ -104,9 +104,24 @@ export type PendingApproval = {
   approval_id: string;
   tool: string;
   risk?: "safe" | "web" | "write" | "exec";
+  // Only "Allow once" is possible (commands, file writes, forgetting a memory).
+  once_only?: boolean;
+  // Readable description when the input alone isn't (e.g. the memory to forget).
+  summary?: string | null;
   input: Record<string, unknown>;
   tool_use_id: string | null;
 };
+export type Memory = {
+  id: string;
+  content: string;
+  status: "pending" | "active";
+  source: "user" | "assistant";
+  flagged: boolean;
+  conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type MemoryList = { available: boolean; enabled: boolean; max_items: number; items: Memory[] };
 export type PermissionMode = "read_only" | "ask" | "trusted";
 export type ToolInfo = { name: string; description: string; risk: "safe" | "web" | "write" | "exec" };
 export type PermissionRule = {
@@ -253,6 +268,15 @@ export const api = {
   document: (id: string) => request<Doc>("GET", `/api/documents/${id}`),
   deleteDocument: (id: string) => request<void>("DELETE", `/api/documents/${id}`),
   passage: (chunkId: number) => request<Passage>("GET", `/api/chunks/${chunkId}`),
+  memories: () => request<MemoryList>("GET", "/api/memory"),
+  setMemoryEnabled: (enabled: boolean) => request<void>("PUT", "/api/memory/settings", { enabled }),
+  addMemory: (content: string) => request<Memory>("POST", "/api/memory", { content }),
+  editMemory: (id: string, content: string) => request<Memory>("PATCH", `/api/memory/${id}`, { content }),
+  approveMemory: (id: string, content?: string) =>
+    request<Memory>("POST", `/api/memory/${id}/approve`, content === undefined ? {} : { content }),
+  rejectMemory: (id: string) => request<void>("POST", `/api/memory/${id}/reject`),
+  deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
+  clearMemories: () => request<void>("DELETE", "/api/memory"),
   decideApproval: (chatId: string, approvalId: string, decision: "allow" | "deny", remember = false) =>
     request<void>("POST", `/api/chats/${chatId}/approvals/${approvalId}`, { decision, remember }),
 };
@@ -296,7 +320,10 @@ export type StreamEvent =
   | { event: "delta"; data: { text: string } }
   | {
       event: "done";
-      data: { message_id: number; cost_usd: number | null; total_cost_usd: number; sources?: Source[] };
+      data: { message_id: number; cost_usd: number | null; total_cost_usd: number;
+        sources?: Source[];
+        memory_proposals?: string[];
+      };
     }
   | { event: "error"; data: { message: string } }
   | { event: "tool_start"; data: ToolStep }

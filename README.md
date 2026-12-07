@@ -4,9 +4,10 @@ A self-hosted personal AI assistant. Claude (through the Claude Agent SDK) is th
 primary model, and any OpenAI-compatible endpoint (Ollama, OpenRouter, ...) can be
 added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md).
 
-> **Status: M1 (core chat), M1.5 (accounts), M2 (agent loop and tools) and M3 (knowledge:
-> documents, search, citations, attachments).** Long-term memory, context management,
-> extensibility and layered settings are planned (M4–M7) and **not built yet**.
+> **Status: M1 (core chat), M1.5 (accounts), M2 (agent loop and tools), M3 (knowledge:
+> documents, search, citations, attachments) and M4 (long-term memory you approve).**
+> Context management, extensibility and layered settings are planned (M5–M7) and
+> **not built yet**.
 
 ## 5-minute quickstart
 
@@ -87,7 +88,9 @@ vero/
 | Knowledge | Search: BM25 keyword search, plus vector search merged by rank fusion when an embedding service is configured | ✅ M3 |
 | Knowledge | Answers cite passages as [S1], [S2]; click a source to read the exact passage (with page number for PDFs) | ✅ M3 |
 | Chat | Attach files and images to a message: small files go straight to the model, large ones are searched; images are seen by Claude | ✅ M3 |
-| Memory | Long-term memory with approval panel and audit | ⏳ M4 |
+| Memory | Vero suggests things to remember; nothing is saved until you click Save (or edit first) | ✅ M4 |
+| Memory | Memory panel: review suggestions, add, edit, delete, forget everything, switch memory off | ✅ M4 |
+| Memory | Saved memories are used in every chat; secrets and instruction-like suggestions are refused | ✅ M4 |
 | Context | Auto-compaction, session fork from any message | ⏳ M5 |
 | Extensibility | External MCP servers, hooks, skills | ⏳ M6 |
 | Settings | Layered settings with provenance in the UI | ⏳ M7 |
@@ -122,6 +125,9 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |
 | `VERO_EMBEDDING_PROVIDER` | `none` | `openai_compat` turns on vector search (any `/v1/embeddings` API: OpenAI, Voyage, Ollama, LM Studio) |
 | `VERO_EMBEDDING_BASE_URL` / `VERO_EMBEDDING_MODEL` / `EMBEDDING_API_KEY` | – | The embedding service. Operator config, like `VERO_OPENAI_COMPAT` |
+| `VERO_ENABLE_MEMORY` | `true` | Long-term memory (each user can also switch it off in the Memory panel) |
+| `VERO_MEMORY_MAX_ITEMS` / `VERO_MEMORY_MAX_PENDING` | `300` / `20` | Saved memories, and suggestions waiting for review, per user |
+| `VERO_MEMORY_PROMPT_CHARS` | `6000` | Characters of saved memories put into each chat (newest first; the rest via `memory_search`) |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
 
 ### Tools and permissions

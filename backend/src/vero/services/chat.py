@@ -17,7 +17,7 @@ from vero.agent.permissions import MODES, Mode, Rule
 from vero.agent.runtime import ToolRuntime, wrap_untrusted
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
-from vero.agent.tools.registry import ALL_TOOLS, tools_for_chat
+from vero.agent.tools.registry import ALL_TOOLS, MEMORY_TOOL_NAMES, tools_for_chat
 from vero.config import Settings
 from vero.db import Database
 from vero.models import (
@@ -44,8 +44,11 @@ from vero.providers.base import (
 )
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 from vero.security.redact import redact
+from vero.services.memory import get_memory, list_memories, memory_block
 
 TOOL_RISK = {t.name: t.risk for t in ALL_TOOLS}
+# Tools that can only ever be allowed one call at a time (no "Always allow").
+ONCE_ONLY = frozenset(t.name for t in ALL_TOOLS if t.risk == "exec" or t.always_ask)
 
 log = logging.getLogger("vero.chat")
 
@@ -60,6 +63,11 @@ TITLE_MAX = 60
 def _sources(request: ChatRequest) -> list[dict[str, Any]]:
     rt = request.runtime
     return list(rt.ctx.extra.get("citations") or []) if rt is not None else []
+
+
+def _proposals(request: ChatRequest) -> list[str]:
+    rt = request.runtime
+    return list(rt.ctx.extra.get("memory_proposals") or []) if rt is not None else []
 
 
 class AttachmentError(ValueError):
@@ -176,9 +184,22 @@ class ChatService:
                     preset_tools = list(preset.tools or [])
                     preset_kbs = list(preset.knowledge or [])
             docs = self._attachments(db, user_id, conv.id, attachment_ids or [])
+            user = db.get(User, user_id)
+            memory_on = self.settings.enable_memory and bool(user and user.memory_enabled)
             runtime = None
             if getattr(provider, "supports_tools", False):
-                runtime = self._runtime(db, user_id, conv.id, preset_tools, preset_kbs)
+                runtime = self._runtime(
+                    db, user_id, conv.id, preset_tools, preset_kbs, memory_on=memory_on
+                )
+            system_extra = ""
+            if memory_on:
+                tools = runtime.tools if runtime is not None else {}
+                system_extra = memory_block(
+                    list_memories(db, user_id, "active"),
+                    self.settings.memory_prompt_chars,
+                    tools="memory_propose" in tools,
+                    searchable="memory_search" in tools,
+                )
             images, model_text = self._attachment_inputs(
                 db,
                 docs,
@@ -243,6 +264,7 @@ class ChatService:
                     scope=StorageScope(user_id, conv.id),
                     runtime=runtime,
                     images=images,
+                    system_extra=system_extra,
                 ),
             }
 
@@ -308,9 +330,13 @@ class ChatService:
         cid: str,
         preset_tools: list[str] | None,
         knowledge_base_ids: list[str] | None = None,
+        *,
+        memory_on: bool = True,
     ) -> ToolRuntime | None:
         s = self.settings
         tools = tools_for_chat(s, preset_tools)
+        if not memory_on:
+            tools = {n: t for n, t in tools.items() if n not in MEMORY_TOOL_NAMES}
         agent_defs: dict[str, tuple[str, str, list[str]]] = {}
         if s.enable_subagents:
             for spec, sub_tools in subagents_for(set(tools)):
@@ -399,6 +425,8 @@ class ChatService:
                                 "approval_id": ev.approval_id,
                                 "tool": ev.tool,
                                 "risk": TOOL_RISK.get(ev.tool, "exec"),
+                                "once_only": ev.tool not in TOOL_RISK or ev.tool in ONCE_ONLY,
+                                "summary": self._approval_summary(user_id, ev.tool, ev.input),
                                 "input": redact_obj(ev.input),
                                 "tool_use_id": ev.tool_use_id,
                             },
@@ -425,6 +453,7 @@ class ChatService:
                                 "cost_usd": ev.cost_usd,
                                 "total_cost_usd": total,
                                 "sources": _sources(request),
+                                "memory_proposals": _proposals(request),
                             },
                         }
                         if prep["needs_title"]:
@@ -461,6 +490,14 @@ class ChatService:
             # Any approval still waiting belongs to a turn that is over: deny it.
             self.broker.cancel_conversation(cid)
             self._busy.discard(cid)
+
+    def _approval_summary(self, user_id: str, tool: str, args: dict[str, Any]) -> str | None:
+        """A readable line for the approval card where the input alone is just an id."""
+        if tool == "memory_forget" and isinstance(args.get("id"), str):
+            with self.db.session() as db:
+                m = get_memory(db, user_id, args["id"])
+                return m.content if m is not None else None
+        return None
 
     def _save_reply(
         self,
