@@ -37,7 +37,7 @@ export default function AuthForm({ mode, onDone }: Props) {
     <main className="flex min-h-full items-center justify-center p-6">
       <form onSubmit={submit} className="w-full max-w-sm space-y-4" aria-label={mode}>
         <div>
-          <h1 className="text-2xl font-semibold">Nova</h1>
+          <h1 className="text-2xl font-semibold">Vero</h1>
           <p className="text-sm text-zinc-500">
             {mode === "setup"
               ? "Create the owner account. The setup code is printed in the API server log."

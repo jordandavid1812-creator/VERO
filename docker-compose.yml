@@ -1,16 +1,16 @@
-# Nova: `cp .env.example .env`, set ANTHROPIC_API_KEY, then `docker compose up --build`.
+# Vero: `cp .env.example .env`, set ANTHROPIC_API_KEY, then `docker compose up --build`.
 # Open http://localhost:3000. The first-run setup code is in: docker compose logs api
 services:
   api:
     build: ./backend
     env_file: .env
     environment:
-      NOVA_DATA_DIR: /data
-      NOVA_PUBLIC_ORIGIN: ${NOVA_PUBLIC_ORIGIN:-http://localhost:3000}
+      VERO_DATA_DIR: /data
+      VERO_PUBLIC_ORIGIN: ${VERO_PUBLIC_ORIGIN:-http://localhost:3000}
       # Only the web container can reach the api, so its X-Forwarded-For is trusted.
-      NOVA_TRUST_FORWARDED_FOR: "true"
+      VERO_TRUST_FORWARDED_FOR: "true"
     volumes:
-      - nova-data:/data
+      - vero-data:/data
     expose: ["8000"]            # internal only: never published to the host
     read_only: true
     tmpfs: ["/tmp:size=256m,mode=1777"]
@@ -26,8 +26,8 @@ services:
       api:
         condition: service_healthy
     ports:
-      # Loopback only by default. To reach Nova from other devices, put it behind
-      # an HTTPS reverse proxy and set NOVA_PUBLIC_ORIGIN (see README).
+      # Loopback only by default. To reach Vero from other devices, put it behind
+      # an HTTPS reverse proxy and set VERO_PUBLIC_ORIGIN (see README).
       - "127.0.0.1:3000:3000"
     read_only: true
     tmpfs: ["/tmp:size=64m", "/app/.next/cache:size=64m,uid=1000,gid=1000"]
@@ -38,4 +38,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  nova-data:
+  vero-data:

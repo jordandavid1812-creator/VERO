@@ -33,7 +33,7 @@ class OpenAICompatEndpoint(BaseModel):
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_", env_file=None, extra="ignore", case_sensitive=False
+        env_prefix="VERO_", env_file=None, extra="ignore", case_sensitive=False
     )
 
     data_dir: Path = Path("data")
@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     login_window_seconds: int = Field(default=60, ge=1)
 
     anthropic_api_key: SecretStr | None = Field(
-        default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "NOVA_ANTHROPIC_API_KEY")
+        default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "VERO_ANTHROPIC_API_KEY")
     )
     claude_models: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_CLAUDE_MODELS)
@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     def resolved_database_url(self) -> str:
         if self.database_url:
             return self.database_url
-        return f"sqlite:///{(self.data_dir / 'nova.db').resolve().as_posix()}"
+        return f"sqlite:///{(self.data_dir / 'vero.db').resolve().as_posix()}"
 
     @property
     def claude_home(self) -> Path:

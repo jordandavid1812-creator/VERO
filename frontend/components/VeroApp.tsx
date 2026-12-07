@@ -5,7 +5,7 @@ import { api, ensureCsrf, type AuthStatus, type User } from "@/lib/api";
 import AuthForm from "./AuthForm";
 import ChatShell from "./ChatShell";
 
-export default function NovaApp() {
+export default function VeroApp() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -15,7 +15,7 @@ export default function NovaApp() {
       setStatus(await api.status());
       setError(null);
     } catch {
-      setError("Cannot reach the Nova API. Is the backend running?");
+      setError("Cannot reach the Vero API. Is the backend running?");
     }
   }, []);
 

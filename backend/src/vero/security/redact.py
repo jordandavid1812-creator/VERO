@@ -45,5 +45,5 @@ def install_log_redaction() -> None:
     for handler in root.handlers:
         handler.addFilter(flt)
     root.addFilter(flt)
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "nova"):
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "vero"):
         logging.getLogger(name).addFilter(flt)

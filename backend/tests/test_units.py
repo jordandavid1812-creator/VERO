@@ -6,10 +6,10 @@ import logging
 import pytest
 from fastapi import FastAPI
 
-from nova.security.ratelimit import RateLimiter
-from nova.security.redact import RedactingFilter, redact
-from nova.services.chat import ConversationBusyError, clean_title, fallback_title
-from nova.services.search import fts_query
+from vero.security.ratelimit import RateLimiter
+from vero.security.redact import RedactingFilter, redact
+from vero.services.chat import ConversationBusyError, clean_title, fallback_title
+from vero.services.search import fts_query
 
 
 @pytest.mark.parametrize(
@@ -34,9 +34,9 @@ def test_redact_key_value_pairs() -> None:
 
 
 def test_log_filter_redacts(caplog: pytest.LogCaptureFixture) -> None:
-    logger = logging.getLogger("nova.test")
+    logger = logging.getLogger("vero.test")
     logger.addFilter(RedactingFilter())
-    with caplog.at_level(logging.INFO, logger="nova.test"):
+    with caplog.at_level(logging.INFO, logger="vero.test"):
         logger.info("calling with key %s", "sk-ant-api03-ZZZZZZZZZZZZZZZZZZZZ")
     assert "sk-ant-api03" not in caplog.text and "[REDACTED]" in caplog.text
 
@@ -75,7 +75,7 @@ def test_fallback_title() -> None:
 
 
 async def test_concurrent_turns_on_same_chat_rejected(app: FastAPI) -> None:
-    from nova.models import Conversation, User
+    from vero.models import Conversation, User
 
     with app.state.db.session() as db:
         u = User(username="u1", password_hash="x", role="owner")
@@ -104,7 +104,7 @@ async def test_concurrent_turns_on_same_chat_rejected(app: FastAPI) -> None:
 async def test_disconnect_saves_partial_reply_as_stopped(app: FastAPI) -> None:
     from sqlalchemy import select
 
-    from nova.models import Conversation, Message, User
+    from vero.models import Conversation, Message, User
 
     with app.state.db.session() as db:
         u = User(username="u2", password_hash="x", role="owner")

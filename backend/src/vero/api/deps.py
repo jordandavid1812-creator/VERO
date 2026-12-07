@@ -5,8 +5,8 @@ from collections.abc import Iterator
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from nova.models import User
-from nova.security.sessions import SESSION_COOKIE, user_for_token
+from vero.models import User
+from vero.security.sessions import SESSION_COOKIE, user_for_token
 
 
 def get_db(request: Request) -> Iterator[Session]:

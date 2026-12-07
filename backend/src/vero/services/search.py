@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
-from nova.models import Conversation, Message
+from vero.models import Conversation, Message
 
 MAX_TERMS = 8
 

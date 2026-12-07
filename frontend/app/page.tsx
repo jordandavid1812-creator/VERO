@@ -1,5 +1,5 @@
-import NovaApp from "@/components/NovaApp";
+import VeroApp from "@/components/VeroApp";
 
 export default function Page() {
-  return <NovaApp />;
+  return <VeroApp />;
 }

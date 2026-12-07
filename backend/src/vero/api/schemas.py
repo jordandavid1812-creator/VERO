@@ -7,7 +7,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from nova.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
+from vero.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 
 Username = Annotated[
     str,

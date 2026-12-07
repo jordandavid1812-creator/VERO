@@ -1,12 +1,12 @@
 """Deterministic offline provider for tests and E2E. Enabled only by
-NOVA_ENABLE_FAKE_PROVIDER=true; never registered otherwise."""
+VERO_ENABLE_FAKE_PROVIDER=true; never registered otherwise."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
 
-from nova.providers.base import (
+from vero.providers.base import (
     ChatRequest,
     Completion,
     ModelInfo,
@@ -18,7 +18,7 @@ from nova.providers.base import (
 
 MARKDOWN_REPLY = (
     "Here is **bold** text and a list:\n\n- one\n- two\n\n"
-    "```python\nprint('hello from nova')\n```\n"
+    "```python\nprint('hello from vero')\n```\n"
 )
 
 

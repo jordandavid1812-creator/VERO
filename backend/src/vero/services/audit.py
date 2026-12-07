@@ -4,8 +4,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from nova.models import AuditLog
-from nova.security.redact import redact
+from vero.models import AuditLog
+from vero.security.redact import redact
 
 
 def audit(db: Session, user_id: str | None, action: str, **detail: Any) -> None:

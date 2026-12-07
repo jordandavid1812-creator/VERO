@@ -11,13 +11,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from nova.config import Settings
-from nova.db import Database
-from nova.models import Conversation, Message, Preset, utcnow
-from nova.providers.base import ChatRequest, ChatTurn, TextDelta, TurnDone, TurnError
-from nova.providers.registry import ProviderRegistry, UnknownModelError
+from vero.config import Settings
+from vero.db import Database
+from vero.models import Conversation, Message, Preset, utcnow
+from vero.providers.base import ChatRequest, ChatTurn, TextDelta, TurnDone, TurnError
+from vero.providers.registry import ProviderRegistry, UnknownModelError
 
-log = logging.getLogger("nova.chat")
+log = logging.getLogger("vero.chat")
 
 TITLE_SYSTEM_PROMPT = (
     "You write short titles for chat conversations. Reply with only the title: "

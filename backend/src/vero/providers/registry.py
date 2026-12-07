@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from nova.config import Settings
-from nova.providers.base import ChatProvider, ModelInfo
-from nova.providers.claude import ClaudeProvider
-from nova.providers.fake import FakeProvider
-from nova.providers.openai_compat import OpenAICompatProvider
+from vero.config import Settings
+from vero.providers.base import ChatProvider, ModelInfo
+from vero.providers.claude import ClaudeProvider
+from vero.providers.fake import FakeProvider
+from vero.providers.openai_compat import OpenAICompatProvider
 
 
 class UnknownModelError(ValueError):

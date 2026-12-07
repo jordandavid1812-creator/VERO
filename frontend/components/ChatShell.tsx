@@ -390,7 +390,7 @@ export default function ChatShell({ user, onLogout }: Props) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Message Nova"
+              placeholder="Message Vero"
               className="max-h-48 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 outline-none"
             />
             {sending ? (

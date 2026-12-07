@@ -9,7 +9,7 @@ _hasher = PasswordHasher()  # Type.ID; RFC 9106 low-memory profile defaults
 
 # A real hash of a random string, verified against when the user does not exist,
 # so login timing does not reveal which usernames exist.
-_DUMMY_HASH = _hasher.hash("nova-dummy-password-for-timing")
+_DUMMY_HASH = _hasher.hash("vero-dummy-password-for-timing")
 
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 1024

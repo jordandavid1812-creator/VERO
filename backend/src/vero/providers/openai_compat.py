@@ -13,8 +13,8 @@ from typing import Any
 
 import httpx
 
-from nova.config import OpenAICompatEndpoint
-from nova.providers.base import (
+from vero.config import OpenAICompatEndpoint
+from vero.providers.base import (
     ChatRequest,
     Completion,
     ModelInfo,
@@ -23,10 +23,10 @@ from nova.providers.base import (
     TurnDone,
     TurnError,
 )
-from nova.providers.claude import DEFAULT_SYSTEM_PROMPT
-from nova.security.redact import redact
+from vero.providers.claude import DEFAULT_SYSTEM_PROMPT
+from vero.security.redact import redact
 
-log = logging.getLogger("nova.providers.openai_compat")
+log = logging.getLogger("vero.providers.openai_compat")
 
 
 class OpenAICompatProvider:

@@ -1,7 +1,7 @@
 [project]
-name = "nova"
+name = "vero"
 version = "0.1.0"
-description = "Nova: a self-hosted personal AI assistant (backend)"
+description = "Vero: a self-hosted personal AI assistant (backend)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-nova = "nova.cli:main"
+vero = "vero.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
@@ -43,7 +43,7 @@ ignore = [
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src/nova"]
+files = ["src/vero"]
 
 [[tool.mypy.overrides]]
 module = ["claude_agent_sdk.*"]
@@ -53,7 +53,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-filterwarnings = ["error::DeprecationWarning:nova.*"]
+filterwarnings = ["error::DeprecationWarning:vero.*"]
 
 [dependency-groups]
 dev = [

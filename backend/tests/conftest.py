@@ -7,8 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from nova.config import Settings
-from nova.main import create_app
+from vero.config import Settings
+from vero.main import create_app
 
 BASE = "https://testserver"
 SETUP_TOKEN = "test-setup-token"
@@ -54,8 +54,8 @@ def owner(client: TestClient) -> TestClient:
 
 
 def make_user(app: FastAPI, username: str, password: str = "another long password") -> None:
-    from nova.models import User
-    from nova.security.passwords import hash_password
+    from vero.models import User
+    from vero.security.passwords import hash_password
 
     with app.state.db.session() as db:
         db.add(User(username=username, password_hash=hash_password(password), role="user"))

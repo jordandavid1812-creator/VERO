@@ -1,4 +1,4 @@
-// Typed client for the Nova API. Same-origin only; cookies carry the session.
+// Typed client for the Vero API. Same-origin only; cookies carry the session.
 
 export type User = { id: string; username: string; role: string };
 export type AuthStatus = { setup_required: boolean; user: User | null };
@@ -49,7 +49,7 @@ export class ApiError extends Error {
 }
 
 function csrfToken(): string {
-  const m = document.cookie.match(/(?:^|;\s*)nova_csrf=([^;]+)/);
+  const m = document.cookie.match(/(?:^|;\s*)vero_csrf=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : "";
 }
 

@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from nova.api.deps import current_user, get_db
-from nova.api.schemas import PresetIn, PresetOut, PresetPatch
-from nova.models import Preset, User
-from nova.services.audit import audit
+from vero.api.deps import current_user, get_db
+from vero.api.schemas import PresetIn, PresetOut, PresetPatch
+from vero.models import Preset, User
+from vero.services.audit import audit
 
 router = APIRouter(prefix="/api/presets", tags=["presets"])
 

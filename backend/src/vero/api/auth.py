@@ -7,18 +7,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from nova.api.deps import client_ip, current_user, get_db
-from nova.api.schemas import AuthStatusOut, CsrfOut, LoginIn, SetupIn, UserOut
-from nova.models import User
-from nova.security.csrf import CSRF_COOKIE, new_csrf_token
-from nova.security.passwords import hash_password, needs_rehash, verify_password
-from nova.security.sessions import (
+from vero.api.deps import client_ip, current_user, get_db
+from vero.api.schemas import AuthStatusOut, CsrfOut, LoginIn, SetupIn, UserOut
+from vero.models import User
+from vero.security.csrf import CSRF_COOKIE, new_csrf_token
+from vero.security.passwords import hash_password, needs_rehash, verify_password
+from vero.security.sessions import (
     SESSION_COOKIE,
     create_session,
     revoke_token,
     user_for_token,
 )
-from nova.services.audit import audit
+from vero.services.audit import audit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 

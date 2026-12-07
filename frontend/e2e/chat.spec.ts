@@ -69,7 +69,7 @@ test("main chat flow: stream, title, history, markdown, search, presets, logout"
   await page.keyboard.press("Enter");
   const md = page.locator('article[data-role="assistant"]').last();
   await expect(md.locator("strong")).toHaveText("bold");
-  await expect(md.locator("pre code")).toContainText("print('hello from nova')");
+  await expect(md.locator("pre code")).toContainText("print('hello from vero')");
   await expect(md.locator("pre code.hljs")).toHaveCount(1);
   await expect(md.locator("li")).toHaveCount(2);
 

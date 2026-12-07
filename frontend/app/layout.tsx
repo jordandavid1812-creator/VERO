@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Nova",
+  title: "Vero",
   description: "Your self-hosted personal AI assistant",
   robots: { index: false, follow: false },
 };

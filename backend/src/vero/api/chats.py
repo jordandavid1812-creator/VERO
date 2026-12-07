@@ -9,8 +9,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from nova.api.deps import current_user, get_db
-from nova.api.schemas import (
+from vero.api.deps import current_user, get_db
+from vero.api.schemas import (
     ChatCreate,
     ChatDetailOut,
     ChatOut,
@@ -19,14 +19,14 @@ from nova.api.schemas import (
     SearchHitOut,
     SendIn,
 )
-from nova.models import Conversation, Message, Preset, User
-from nova.providers.registry import UnknownModelError
-from nova.services.chat import (
+from vero.models import Conversation, Message, Preset, User
+from vero.providers.registry import UnknownModelError
+from vero.services.chat import (
     ConversationBusyError,
     ConversationNotFoundError,
     get_owned_conversation,
 )
-from nova.services.search import search_chats
+from vero.services.search import search_chats
 
 router = APIRouter(prefix="/api", tags=["chats"])
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from nova import models  # noqa: F401  (register tables on Base.metadata)
-from nova.config import get_settings
-from nova.db import Base
+from vero import models  # noqa: F401  (register tables on Base.metadata)
+from vero.config import get_settings
+from vero.db import Base
 
 config = context.config
 if not config.get_main_option("sqlalchemy.url"):

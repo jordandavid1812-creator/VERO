@@ -1,6 +1,6 @@
-# Nova security model
+# Vero security model
 
-Nova holds your conversations, API keys and (later) documents and memories, and it runs
+Vero holds your conversations, API keys and (later) documents and memories, and it runs
 an AI agent that will be able to call tools. This file describes what we defend
 against and how. Each control is marked **✅ implemented** (with the test that proves it)
 or **⏳ planned** (with its milestone). Nothing here is claimed unless it is built and tested.
@@ -28,7 +28,7 @@ Report vulnerabilities privately to the repository owner; do not open public iss
 
 ### T1. Unauthorized access to the instance
 - ✅ **Owner bootstrap needs a setup code.** On a fresh instance a random code is printed
-  in the API log (or set via `NOVA_SETUP_TOKEN`). Without it, nobody on the network can
+  in the API log (or set via `VERO_SETUP_TOKEN`). Without it, nobody on the network can
   claim the owner account first. Setup works only while zero users exist.
   *Tests:* `test_setup_rejects_wrong_token`, `test_setup_only_once`.
 - ✅ **Passwords** are hashed with argon2id (argon2-cffi defaults), at least 12 characters,
@@ -47,8 +47,8 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   `require_admin` dependency already exist).
 
 ### T2. Cross-site attacks (CSRF, XSS, clickjacking)
-- ✅ **CSRF:** every state-changing `/api` request must echo the `nova_csrf` cookie in
-  `X-CSRF-Token` (double submit), and any `Origin` header must equal `NOVA_PUBLIC_ORIGIN`.
+- ✅ **CSRF:** every state-changing `/api` request must echo the `vero_csrf` cookie in
+  `X-CSRF-Token` (double submit), and any `Origin` header must equal `VERO_PUBLIC_ORIGIN`.
   The CSRF token rotates on login. *Tests:* `test_setup_needs_csrf`, `test_csrf_mismatch_rejected`,
   `test_cross_origin_post_rejected_even_with_token`.
 - ✅ **No CORS.** The browser reaches the API only through the same-origin `/api` rewrite, so
@@ -83,7 +83,7 @@ Report vulnerabilities privately to the repository owner; do not open public iss
 ### T5. Agent escape and config injection (Claude Agent SDK)
 The Agent SDK runs the Claude Code CLI as a subprocess. **By default it loads the host's user
 and project settings**, which can contain hooks and MCP servers, and it offers built-in file and
-shell tools. Nova disables all of that explicitly:
+shell tools. Vero disables all of that explicitly:
 - ✅ `setting_sources=[]` (no user, project or local settings), `strict_mcp_config=True`,
   `mcp_servers={}`, `tools=[]` (no Bash, Read, Edit, …), `permission_mode="dontAsk"`,
   and `CLAUDE_CONFIG_DIR` pointed at a private directory under the data volume, never the
@@ -109,12 +109,12 @@ shell tools. Nova disables all of that explicitly:
 - ⏳ (M2) `web_fetch`: http/https only; reject `\`, tab, CR and LF; resolve DNS and block private,
   loopback, link-local, CGNAT and metadata addresses (IPv4, IPv6 and IPv4-mapped); pin the
   resolved IP; re-check on every redirect; size and time caps; configurable deny list.
-- Note: `NOVA_OPENAI_COMPAT` base URLs are **operator config** and may point at private
+- Note: `VERO_OPENAI_COMPAT` base URLs are **operator config** and may point at private
   addresses (a local Ollama, for example). They are not reachable or changeable by the model or by users.
 
 ### T8. Malicious input and denial of service
 - ✅ All request bodies are Pydantic models with `extra="forbid"` and bounded lengths. Messages
-  are capped (`NOVA_MAX_MESSAGE_CHARS`), and a chat can run only one reply at a time (`409`).
+  are capped (`VERO_MAX_MESSAGE_CHARS`), and a chat can run only one reply at a time (`409`).
 - ✅ Search input can't inject FTS5 syntax: every term is quoted.
   *Test:* `test_search_query_syntax_cannot_break_fts` (7 hostile queries).
 - ✅ Containers have memory and pid limits, `cap_drop: ALL`, `no-new-privileges` and
@@ -137,7 +137,7 @@ shell tools. Nova disables all of that explicitly:
 ## Known gaps at M1
 - The login rate limiter is in memory (one API process). It resets on restart and isn't shared
   across replicas.
-- `NOVA_COOKIE_SECURE=false` exists for plain-HTTP LAN setups. It weakens session protection;
+- `VERO_COOKIE_SECURE=false` exists for plain-HTTP LAN setups. It weakens session protection;
   prefer HTTPS.
 - `docker compose` files are written and their build steps were reproduced outside Docker, but
   the full container stack is exercised only by the CI `docker` job.

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 
-from nova.api.deps import current_user
-from nova.api.schemas import ModelOut, ModelsOut
-from nova.models import User
+from vero.api.deps import current_user
+from vero.api.schemas import ModelOut, ModelsOut
+from vero.models import User
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 

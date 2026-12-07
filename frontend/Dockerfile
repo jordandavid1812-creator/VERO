@@ -9,8 +9,8 @@ FROM node:24-slim AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 # Rewrites are fixed at build time in standalone output: point /api at the api service.
-ARG NOVA_API_INTERNAL_URL=http://api:8000
-ENV NOVA_API_INTERNAL_URL=$NOVA_API_INTERNAL_URL
+ARG VERO_API_INTERNAL_URL=http://api:8000
+ENV VERO_API_INTERNAL_URL=$VERO_API_INTERNAL_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

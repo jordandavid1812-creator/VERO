@@ -6,8 +6,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from nova.providers.fake import FakeProvider
 from tests.conftest import login, make_user, parse_sse
+from vero.providers.fake import FakeProvider
 
 
 def new_chat(c: TestClient, **body: object) -> str:
@@ -43,12 +43,12 @@ def wait_for_title(c: TestClient, cid: str, timeout: float = 5.0) -> str:
 
 def test_streaming_chat_persists_history(owner: TestClient) -> None:
     cid = new_chat(owner, model="fake:echo")
-    events = send(owner, cid, "hello nova")
+    events = send(owner, cid, "hello vero")
     kinds = [k for k, _ in events]
     assert kinds[0] == "start" and kinds[-1] == "done"
     assert kinds.count("delta") > 1  # really streamed in pieces
     text = "".join(str(d["text"]) for k, d in events if k == "delta")
-    assert text == "Echo: hello nova (history=0)"
+    assert text == "Echo: hello vero (history=0)"
 
     events = send(owner, cid, "second")
     text = "".join(str(d["text"]) for k, d in events if k == "delta")

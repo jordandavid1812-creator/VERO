@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from nova.models import AuthSession, User
+from vero.models import AuthSession, User
 
-SESSION_COOKIE = "nova_session"
+SESSION_COOKIE = "vero_session"
 
 
 def _hash(token: str) -> str:

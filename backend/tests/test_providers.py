@@ -10,10 +10,10 @@ import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 from claude_agent_sdk.types import StreamEvent
 
-from nova.config import OpenAICompatEndpoint
-from nova.providers.base import ChatRequest, ChatTurn, TextDelta, TurnDone, TurnError
-from nova.providers.claude import ClaudeProvider
-from nova.providers.openai_compat import OpenAICompatProvider
+from vero.config import OpenAICompatEndpoint
+from vero.providers.base import ChatRequest, ChatTurn, TextDelta, TurnDone, TurnError
+from vero.providers.claude import ClaudeProvider
+from vero.providers.openai_compat import OpenAICompatProvider
 
 # -- Claude (Agent SDK) -------------------------------------------------------------------
 
@@ -111,7 +111,7 @@ def test_claude_options_are_isolated(tmp_path: Path) -> None:
         resume=None,
         partial=True,
     )
-    # No user/project settings (hooks, MCP, permissions) may leak into Nova's agent.
+    # No user/project settings (hooks, MCP, permissions) may leak into Vero's agent.
     assert o.setting_sources == []
     assert o.tools == [] and o.allowed_tools == []
     assert o.mcp_servers == {} and o.strict_mcp_config is True

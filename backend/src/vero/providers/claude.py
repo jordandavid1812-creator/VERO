@@ -2,10 +2,10 @@
 
 Isolation is the point of most options here. By default the SDK's CLI loads the
 user's and project's Claude settings (hooks, MCP servers, permissions) and offers
-its built-in file/shell tools. Nova turns all of that off explicitly:
+its built-in file/shell tools. Vero turns all of that off explicitly:
 
 * setting_sources=[]       -> no user/project/local settings are loaded
-* strict_mcp_config=True   -> only MCP servers Nova passes are used (none in M1)
+* strict_mcp_config=True   -> only MCP servers Vero passes are used (none in M1)
 * tools=[]                 -> no built-in tools (Bash, Read, Edit, ...)
 * CLAUDE_CONFIG_DIR        -> a private dir under data/, never the host's ~/.claude
 * permission_mode="dontAsk"-> anything not pre-approved is denied, never prompted
@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
-from nova.providers.base import (
+from vero.providers.base import (
     ChatRequest,
     Completion,
     ModelInfo,
@@ -28,12 +28,12 @@ from nova.providers.base import (
     TurnError,
     render_history_block,
 )
-from nova.security.redact import redact
+from vero.security.redact import redact
 
-log = logging.getLogger("nova.providers.claude")
+log = logging.getLogger("vero.providers.claude")
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are Nova, a helpful personal assistant. Answer clearly and concisely. "
+    "You are Vero, a helpful personal assistant. Answer clearly and concisely. "
     "Use Markdown for structure and fenced code blocks for code."
 )
 
@@ -106,7 +106,7 @@ class ClaudeProvider:
             resume=resume,
             cwd=str(self._cwd),
             env=env,
-            client_app="nova/0.1.0",
+            client_app="vero/0.1.0",
             stderr=lambda line: log.debug("claude-cli: %s", redact(line)),
         )
 

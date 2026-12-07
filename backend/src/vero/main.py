@@ -10,19 +10,19 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
-from nova.api import auth, chats, models_api, presets
-from nova.config import Settings, get_settings
-from nova.db import Database
-from nova.migrate import upgrade_to_head
-from nova.models import User
-from nova.providers.registry import ProviderRegistry, build_registry
-from nova.security.csrf import CSRFMiddleware
-from nova.security.headers import SecurityHeadersMiddleware
-from nova.security.ratelimit import RateLimiter
-from nova.security.redact import install_log_redaction
-from nova.services.chat import ChatService
+from vero.api import auth, chats, models_api, presets
+from vero.config import Settings, get_settings
+from vero.db import Database
+from vero.migrate import upgrade_to_head
+from vero.models import User
+from vero.providers.registry import ProviderRegistry, build_registry
+from vero.security.csrf import CSRFMiddleware
+from vero.security.headers import SecurityHeadersMiddleware
+from vero.security.ratelimit import RateLimiter
+from vero.security.redact import install_log_redaction
+from vero.services.chat import ChatService
 
-log = logging.getLogger("nova")
+log = logging.getLogger("vero")
 
 
 def create_app(
@@ -46,7 +46,7 @@ def create_app(
         db.engine.dispose()
 
     app = FastAPI(
-        title="Nova API",
+        title="Vero API",
         version="0.1.0",
         lifespan=lifespan,
         docs_url=None,

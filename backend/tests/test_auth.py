@@ -3,8 +3,8 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from nova.models import User
 from tests.conftest import BASE, OWNER, SETUP_TOKEN, login, make_user, with_csrf
+from vero.models import User
 
 
 def test_fresh_instance_requires_setup(client: TestClient) -> None:
@@ -32,10 +32,10 @@ def test_setup_creates_owner_with_argon2id_and_secure_cookie(
     assert r.status_code == 201
     assert r.json()["role"] == "owner"
     cookies = r.headers.get_list("set-cookie")
-    session = next(c for c in cookies if c.startswith("nova_session="))
+    session = next(c for c in cookies if c.startswith("vero_session="))
     lowered = session.lower()
     assert "httponly" in lowered and "secure" in lowered and "samesite=lax" in lowered
-    csrf = next(c for c in cookies if c.startswith("nova_csrf="))
+    csrf = next(c for c in cookies if c.startswith("vero_csrf="))
     assert "httponly" not in csrf.lower()  # must be readable by the web app
     with app.state.db.session() as db:
         user = db.query(User).one()
@@ -70,9 +70,9 @@ def test_login_logout_flow(owner: TestClient, app: FastAPI) -> None:
 
 
 def test_session_token_not_stored_in_plaintext(owner: TestClient, app: FastAPI) -> None:
-    from nova.models import AuthSession
+    from vero.models import AuthSession
 
-    token = owner.cookies.get("nova_session")
+    token = owner.cookies.get("vero_session")
     assert token
     with app.state.db.session() as db:
         rows = db.query(AuthSession).all()
