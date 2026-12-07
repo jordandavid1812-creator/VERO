@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from vero.agent.approvals import ApprovalBroker
 from vero.agent.hooks import HookRegistry, default_hooks
 from vero.agent.permissions import MODES, Mode, Rule
-from vero.agent.runtime import ToolRuntime, wrap_untrusted
+from vero.agent.runtime import ToolRuntime, Unattended, wrap_untrusted
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
@@ -227,6 +227,8 @@ class ChatService:
         *,
         parent_id: int | None = CURRENT_BRANCH,
         retry_of: int | None = None,
+        unattended: Unattended | None = None,
+        only_tools: list[str] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield SSE-ready events: start, [compacting, compacted], delta*, then done or error.
 
@@ -234,6 +236,9 @@ class ChatService:
         that assistant message (None: from the very start). This is how an edit works.
         retry_of: answer that user message again (or the user message before that reply),
         as a new version beside the old reply; content and attachments are ignored.
+        unattended: nobody is watching (a scheduled task): nothing waits for a click, and
+        anything beyond reading is queued for the user's approval (see agent/runtime.py).
+        only_tools: narrow the tools to these names (a task's allowed tools).
 
         Raises ConversationNotFoundError / UnknownModelError / ConversationBusyError /
         BranchError / AttachmentError before the first event, so the API can answer with
@@ -257,6 +262,8 @@ class ChatService:
             parent_id=parent_id,
             retry_of=retry_of,
             connection_prompt=connection_prompt,
+            unattended=unattended,
+            only_tools=only_tools,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
@@ -307,6 +314,8 @@ class ChatService:
         parent_id: int | None = CURRENT_BRANCH,
         retry_of: int | None = None,
         connection_prompt: str | None = None,
+        unattended: Unattended | None = None,
+        only_tools: list[str] | None = None,
     ) -> dict[str, Any]:
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
@@ -388,6 +397,8 @@ class ChatService:
                     preset_kbs,
                     memory_on=memory_on,
                     skills_on=bool(skills),
+                    unattended=unattended,
+                    only_tools=only_tools,
                 )
             system_extra = ""
             if memory_on:
@@ -581,6 +592,8 @@ class ChatService:
         *,
         memory_on: bool = True,
         skills_on: bool = False,
+        unattended: Unattended | None = None,
+        only_tools: list[str] | None = None,
     ) -> ToolRuntime | None:
         s = self.settings
         user = db.get(User, user_id)
@@ -591,6 +604,8 @@ class ChatService:
         if skills_on:
             # Like memory, skills are the user's own: kept whatever the preset lists.
             tools[SKILL_USE.name] = SKILL_USE
+        if only_tools:
+            tools = {n: t for n, t in tools.items() if n in only_tools}
         agent_defs: dict[str, tuple[str, str, list[str]]] = {}
         if s.enable_subagents:
             for spec, sub_tools in subagents_for(set(tools)):
@@ -630,6 +645,7 @@ class ChatService:
             approval_timeout=s.approval_timeout_seconds,
             max_output_chars=s.tool_output_max_chars,
             subagents={k: v[2] for k, v in agent_defs.items()},
+            unattended=unattended,
         )
         rt.agent_defs = agent_defs  # type: ignore[attr-defined]
         return rt

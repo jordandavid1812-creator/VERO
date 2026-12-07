@@ -27,6 +27,7 @@ from vero.api import (
     presets,
     settings_api,
     shares,
+    tasks,
     tools_api,
 )
 from vero.config import Settings, get_settings
@@ -45,6 +46,7 @@ from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
 from vero.services.accounts import issue_setup_token
 from vero.services.chat import ChatService
+from vero.services.tasks import TaskRunner
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
 
 HOOKS_WATCH_SECONDS = 3.0
@@ -119,7 +121,14 @@ def create_app(
         sweeper = asyncio.create_task(_sweep_temporary_chats(app))
         await app.state.mcp.start()
         hooks_watcher = asyncio.create_task(_watch_hooks(app))
+        scheduler = (
+            asyncio.create_task(app.state.tasks.loop()) if settings.enable_scheduler else None
+        )
         yield
+        if scheduler is not None:
+            scheduler.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await scheduler
         await app.state.mcp.stop()
         hooks_watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -152,6 +161,7 @@ def create_app(
         db, registry, settings, hooks=hooks, knowledge=app.state.knowledge, mcp=app.state.mcp
     )
     app.state.prefs = app.state.chat.prefs
+    app.state.tasks = TaskRunner(db, settings, app.state.chat)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -175,6 +185,7 @@ def create_app(
     app.include_router(extensions.router)
     app.include_router(settings_api.router)
     app.include_router(shares.router)
+    app.include_router(tasks.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

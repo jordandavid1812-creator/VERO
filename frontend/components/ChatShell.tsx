@@ -37,6 +37,7 @@ import Markdown from "./Markdown";
 import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import GraphPanel from "./GraphPanel";
+import TasksPanel from "./TasksPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import ShareDialog from "./ShareDialog";
@@ -51,6 +52,7 @@ import {
   IconBook,
   IconBranch,
   IconChevron,
+  IconClock,
   IconGraph,
   IconLayers,
   IconRefresh,
@@ -293,6 +295,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  // Actions scheduled tasks asked to take, waiting for approval (the sidebar badge).
+  const [actionsWaiting, setActionsWaiting] = useState(0);
   // Knowledge-graph suggestions waiting for review (the sidebar badge).
   const [graphToReview, setGraphToReview] = useState(0);
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -358,6 +363,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       // Optional, like memory.
     }
   }, []);
+  const loadActions = useCallback(async () => {
+    try {
+      setActionsWaiting((await api.actions()).length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
   const loadSkills = useCallback(async () => {
     try {
       const list = await api.skills();
@@ -374,12 +386,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         setModels(m.models);
         setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph]);
+  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph, loadActions]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -989,6 +1001,25 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
               >
                 {graphToReview}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setTasksOpen(true);
+            }}
+            aria-label={actionsWaiting ? `Scheduled tasks, ${actionsWaiting} to approve` : "Scheduled tasks"}
+            className={navBtn}
+          >
+            <IconClock className="h-4.5 w-4.5 text-cyan-300" />
+            Scheduled tasks
+            {actionsWaiting > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {actionsWaiting}
               </span>
             )}
           </button>
@@ -1722,6 +1753,17 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       )}
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
       {graphOpen && <GraphPanel onClose={() => setGraphOpen(false)} onChanged={() => void loadGraph()} />}
+      {tasksOpen && (
+        <TasksPanel
+          onClose={() => {
+            setTasksOpen(false);
+            void loadActions();
+            void loadChats();
+          }}
+          onChanged={() => void loadActions()}
+          onOpenChat={(id) => void openChat(id)}
+        />
+      )}
       {passage && (
         <div
           className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center"

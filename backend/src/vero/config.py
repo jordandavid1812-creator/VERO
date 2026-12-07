@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     # -- memory (M4) -------------------------------------------------------------------
     # Long-term memory. The model can only *propose* memories; the user approves each one.
     enable_memory: bool = True
+    # Runs scheduled tasks in the API process (one claim per run, so several processes are safe).
+    enable_scheduler: bool = True
     # Saved memories per user, and proposals waiting for review.
     memory_max_items: int = Field(default=300, ge=1, le=5_000)
     memory_max_pending: int = Field(default=20, ge=1, le=200)

@@ -106,6 +106,59 @@ export type GraphOverview = {
   relations: GraphRelation[];
   duplicates: [string, string][];
 };
+export type TaskRun = {
+  id: string;
+  task_id: string;
+  trigger: "schedule" | "retry" | "manual";
+  attempt: number;
+  status: "running" | "ok" | "error";
+  output: string;
+  error: string | null;
+  cost_usd: number | null;
+  actions: number;
+  message_id: number | null;
+  started_at: string;
+  finished_at: string | null;
+};
+export type ScheduledTask = {
+  id: string;
+  name: string;
+  prompt: string;
+  kind: "cron" | "once";
+  schedule: string;
+  schedule_label: string;
+  timezone: string;
+  tools: string[];
+  model: string | null;
+  enabled: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  retries: number;
+  conversation_id: string | null;
+  last_run: TaskRun | null;
+};
+export type PendingAction = {
+  id: string;
+  task_id: string | null;
+  task_name: string | null;
+  conversation_id: string | null;
+  tool: string;
+  input: Record<string, unknown>;
+  risk: string;
+  tainted: boolean;
+  status: "pending" | "running" | "done" | "failed" | "denied";
+  result: string | null;
+  created_at: string;
+  decided_at: string | null;
+};
+export type TaskBody = {
+  request?: string;
+  schedule?: string;
+  prompt?: string;
+  name?: string;
+  timezone?: string;
+  model?: string | null;
+};
 export type AttachmentRef = { id: string; name: string; kind: string };
 export type Source = {
   n: number;
@@ -465,6 +518,16 @@ export const api = {
   rejectMemory: (id: string) => request<void>("POST", `/api/memory/${id}/reject`),
   deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
   clearMemories: () => request<void>("DELETE", "/api/memory"),
+  tasks: () => request<ScheduledTask[]>("GET", "/api/tasks"),
+  createTask: (body: TaskBody) => request<ScheduledTask>("POST", "/api/tasks", body),
+  editTask: (id: string, body: TaskBody & { enabled?: boolean }) =>
+    request<ScheduledTask>("PATCH", `/api/tasks/${id}`, body),
+  deleteTask: (id: string) => request<void>("DELETE", `/api/tasks/${id}`),
+  runTask: (id: string) => request<TaskRun>("POST", `/api/tasks/${id}/run`),
+  taskRuns: (id: string) => request<TaskRun[]>("GET", `/api/tasks/${id}/runs`),
+  actions: (status = "pending") => request<PendingAction[]>("GET", `/api/actions?status=${status}`),
+  approveAction: (id: string) => request<PendingAction>("POST", `/api/actions/${id}/approve`),
+  denyAction: (id: string) => request<PendingAction>("POST", `/api/actions/${id}/deny`),
   graph: () => request<GraphOverview>("GET", "/api/graph"),
   addGraphEntity: (body: { name: string; kind: GraphKind; description?: string }) =>
     request<GraphEntity>("POST", "/api/graph/entities", body),

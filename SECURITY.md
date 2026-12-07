@@ -457,6 +457,29 @@ shell tools. Vero disables all of that explicitly:
   Operator skills that fail these checks are skipped. *Tests:* `test_skill_checks_and_files`,
   `test_skills_api_and_use_in_chat`, E2E `skills: create one…`.
 
+- ✅ (Proactive 1) **Scheduled tasks run with nobody watching, so they cannot act.** A run's
+  tool calls go through an unattended permission profile, whatever the user's mode (Trusted
+  included):
+  - reading tools (risk `safe` or `web`, not `always_ask`, not paused by a hook or an ask rule)
+    run;
+  - every other call (write, exec, `always_ask`, ask rules, hook "ask") is **not run**: it is
+    stored as a pending action with its exact input, and the model is told it was queued;
+  - deny rules and hook denials still refuse outright;
+  - after outside content has been read (web, documents), `web_fetch` may only open links that
+    were in the task's own text or in `web_search` results, so a page can't send Vero to an
+    address carrying data out (`unattended_url` in the audit log).
+  - Approving re-checks the user's **current** mode, rules and hooks before running the call
+    once; a call is claimed atomically, so two clicks can't run it twice. Deny, approve,
+    failure and the run itself are audited.
+  - Only the signed-in owner (session + CSRF) creates, edits, runs or decides; every query is
+    scoped to them. Prompts are checked for secrets, the interval is at least 5 minutes, at most
+    25 tasks per person, and output is redacted and capped.
+  - Each due task is claimed with a conditional update, so two API processes can't both run it.
+  - *Tests:* `test_a_run_can_read_but_queues_anything_that_acts`,
+    `test_denied_and_blocked_actions`, `test_an_injected_instruction_cannot_act`,
+    `test_after_outside_content_only_known_links_open`, `test_a_due_task_is_claimed_once`,
+    `test_each_person_sees_only_their_own_tasks`, E2E `scheduled tasks: …`.
+
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
   URLs and non-canonical numeric hosts (`2130706433`, `0x7f.1`, `127.1`, octal). DNS is resolved
@@ -550,6 +573,12 @@ shell tools. Vero disables all of that explicitly:
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
 ## Known gaps (as of M7)
+- Scheduled tasks: a run's reads (web search and fetch, notes, knowledge) are done without
+  asking, because nobody is there to ask; the link rule above limits where `web_fetch` can go
+  after outside content. The scheduler runs inside the API process: tasks due while it is down
+  run once when it is back, not once per missed time. Plain-language schedules cover common
+  phrases only; anything else needs a cron line. A run uses the user's default model unless the
+  task names one, under the normal per-turn cost cap.
 - Thinking modes move only Claude chats between models (Quick: the fastest configured Claude
   model, Deep: the strongest), ranked by family name (Haiku < Sonnet < Opus). Other providers
   keep the chosen model and have no thinking setting. Deep mode may spend up to

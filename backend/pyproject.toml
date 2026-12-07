@@ -23,6 +23,7 @@ dependencies = [
     "rapidocr-onnxruntime>=1.4",
     "regex>=2024.11",
     "sqlalchemy>=2.0.36",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.32",
 ]
 
