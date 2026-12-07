@@ -485,6 +485,13 @@ shell tools. Vero disables all of that explicitly:
   model reads the page, so nothing on it can trigger an action, change a setting or reach
   memory; what it shows the user is plain text. *Test:* `test_page_text_cannot_act`.
 
+- ✅ (Proactive 3) **Reviews can't act.** A review's facts are read from the database by
+  code (only the user's own rows), put in a `<facts>` block the model is told to treat as
+  data (a `<`/`>` in a title can't close it), and the run is given **no tools at all**, not even
+  reading ones. Its text can't be edited into another task. *Tests:*
+  `test_a_review_runs_with_no_tools`, `test_the_facts_come_from_the_database`,
+  `test_a_review_prompt_cannot_be_edited_as_a_task`, `test_reviews_are_per_person`.
+
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
   URLs and non-canonical numeric hosts (`2130706433`, `0x7f.1`, `127.1`, octal). DNS is resolved

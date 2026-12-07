@@ -7,7 +7,7 @@ approve a queued action; every query is scoped to them.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AfterValidator, BaseModel, Field
@@ -71,6 +71,7 @@ class TaskOut(BaseModel):
     timezone: str
     tools: list[str]
     model: str | None
+    review: str | None = None
     enabled: bool
     next_run_at: Utc | None
     last_run_at: Utc | None
@@ -110,6 +111,7 @@ def _task(db: Session, t: ScheduledTask) -> TaskOut:
         timezone=t.timezone,
         tools=list(t.tools or []),
         model=t.model,
+        review=t.review,
         enabled=t.enabled,
         next_run_at=t.next_run_at,
         last_run_at=t.last_run_at,
@@ -245,3 +247,39 @@ def deny(
         raise HTTPException(404 if "No such" in str(exc) else 409, str(exc)) from None
     db.commit()
     return _action(db, a)
+
+
+# -- reviews ----------------------------------------------------------------------------------
+class ReviewIn(BaseModel):
+    enabled: bool
+    time: str = Field(default="18:00", max_length=5)
+    day: str | None = Field(default=None, max_length=10)
+    timezone: str = Field(default="UTC", max_length=64)
+
+
+@router.get("/reviews")
+def reviews(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    from vero.services.reviews import get_reviews
+
+    return get_reviews(db, user.id)
+
+
+@router.put("/reviews/{kind}")
+def set_review(
+    kind: Literal["daily", "weekly"],
+    body: ReviewIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from vero.services.reviews import ReviewError, get_reviews
+    from vero.services.reviews import set_review as save
+
+    try:
+        save(db, request.app.state.settings, user, kind, body.enabled, body.time, body.day,
+             body.timezone)  # fmt: skip
+    except (ReviewError, ValueError) as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc)) from None
+    db.commit()
+    return get_reviews(db, user.id)

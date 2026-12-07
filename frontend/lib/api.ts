@@ -130,6 +130,7 @@ export type ScheduledTask = {
   timezone: string;
   tools: string[];
   model: string | null;
+  review: "daily" | "weekly" | null;
   enabled: boolean;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -137,6 +138,14 @@ export type ScheduledTask = {
   conversation_id: string | null;
   last_run: TaskRun | null;
 };
+export type ReviewSetting = {
+  enabled: boolean;
+  time: string;
+  day: string | null;
+  timezone: string;
+  task_id: string;
+};
+export type Reviews = { daily?: ReviewSetting; weekly?: ReviewSetting };
 export type PendingAction = {
   id: string;
   task_id: string | null;
@@ -558,6 +567,9 @@ export const api = {
   deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
   clearMemories: () => request<void>("DELETE", "/api/memory"),
   tasks: () => request<ScheduledTask[]>("GET", "/api/tasks"),
+  reviews: () => request<Reviews>("GET", "/api/reviews"),
+  setReview: (kind: "daily" | "weekly", body: { enabled: boolean; time: string; day?: string | null; timezone: string }) =>
+    request<Reviews>("PUT", `/api/reviews/${kind}`, body),
   createTask: (body: TaskBody) => request<ScheduledTask>("POST", "/api/tasks", body),
   editTask: (id: string, body: TaskBody & { enabled?: boolean }) =>
     request<ScheduledTask>("PATCH", `/api/tasks/${id}`, body),

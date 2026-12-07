@@ -418,6 +418,8 @@ class ScheduledTask(Base):
     # Tools a run may use; [] = every tool the user has (acting ones still queue).
     tools: Mapped[list[str]] = mapped_column(JSON, default=list)
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Set for the built-in reviews (daily | weekly): the prompt is built at run time.
+    review: Mapped[str | None] = mapped_column(String(8), nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     next_run_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True

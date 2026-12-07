@@ -144,6 +144,8 @@ def create_task(db: Session, settings: Settings, user: User, data: TaskInput) ->
 def update_task(
     db: Session, settings: Settings, user: User, t: ScheduledTask, changes: dict[str, Any]
 ) -> ScheduledTask:
+    if t.review and any(k in changes for k in ("prompt", "tools", "model")):
+        raise TaskError("Change a review in its review settings.")
     data = TaskInput(
         schedule=changes.get("schedule") or t.schedule_text,
         prompt=changes.get("prompt") or t.prompt,
@@ -310,14 +312,20 @@ class TaskRunner:
             db.add(run)
             db.commit()
             run_id, user_id, model = run.id, t.user_id, t.model
-            local = datetime.now(UTC).astimezone(zone(t.timezone))
-            prompt = (
-                f'Scheduled run of the task "{t.name}" at {local:%A %d %B %Y, %H:%M} '
-                f"({t.timezone}). The user isn't watching: reading tools work, and anything "
-                f"that would act is saved for their approval instead.\n\n{t.prompt}"
-            )
             unattended = Unattended(t.id, run_id, allowed_urls=urls_in(t.prompt))
-            only = list(t.tools or []) or None
+            only: list[str] | None
+            if t.review:  # facts from the database; the model only writes, with no tools
+                from vero.services.reviews import build_prompt
+
+                prompt, only = build_prompt(db, t, datetime.now(UTC)), []
+            else:
+                local = datetime.now(UTC).astimezone(zone(t.timezone))
+                prompt = (
+                    f'Scheduled run of the task "{t.name}" at {local:%A %d %B %Y, %H:%M} '
+                    f"({t.timezone}). The user isn't watching: reading tools work, and anything "
+                    f"that would act is saved for their approval instead.\n\n{t.prompt}"
+                )
+                only = list(t.tools or []) or None
         parts: list[str] = []
         error: str | None = None
         cost: float | None = None

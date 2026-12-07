@@ -114,6 +114,7 @@ vero/
 | Chat | Self-check: Deep replies (or, by setting, any with facts, numbers, code or advice) get one review and at most one revision; a "Checked ✓" badge shows what was corrected and the first answer | ✅ Smarter 1 |
 | Proactive | Scheduled tasks in plain language ("every weekday at 7am, brief me on …", "tomorrow at 9", "every 2 hours", or cron), in your time zone, daylight saving handled. Run history with output and cost, retries (2 min, then 4), pause, edit, run now, delete | ✅ Proactive 1 |
 | Proactive | Watchers: check a page every 15 minutes to once a day for any change (new lines shown), a price below a number (optionally near some words), or a word appearing. Told once per change; news is counted in the sidebar | ✅ Proactive 2 |
+| Proactive | Daily and weekly reviews (optional, in the Tasks panel): what you did, open and overdue to-dos, deadlines in the next 14 days, memory and graph suggestions, approvals and watcher news waiting, and 2 to 4 suggested next steps | ✅ Proactive 3 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration

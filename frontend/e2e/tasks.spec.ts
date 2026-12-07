@@ -70,6 +70,25 @@ test("scheduled tasks: add from a sentence, run now, pause, edit, approve a queu
   await expect(panel.getByRole("status")).toHaveText("Done: notes_create.");
   await expect(card).toHaveCount(0);
 
+  // A daily review: facts from the database, written up with no tools.
+  const reviews = panel.getByRole("region", { name: "Reviews" });
+  await reviews.getByLabel("Daily review time").fill("18:30");
+  const dailyOn = reviews.getByRole("checkbox", { name: "Daily review at" });
+  await dailyOn.click(); // saved first, then shown as on
+  await expect(dailyOn).toBeChecked();
+  const review = panel.getByRole("listitem", { name: "Daily review", exact: true });
+  await expect(review).toContainText("18:30");
+  await expect(review.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await review.getByRole("button", { name: "Run now" }).click();
+  await expect(review).toContainText("Last: done");
+  await review.getByRole("button", { name: "Past results" }).click();
+  await expect(review.getByRole("list", { name: /^Past results of/ })).toContainText("Waiting for the user");
+  await dailyOn.click();
+  await expect(dailyOn).not.toBeChecked();
+  await expect(review).toContainText("Paused");
+  await review.getByRole("button", { name: "Delete" }).click();
+  await expect(review).toHaveCount(0);
+
   // Clean up.
   await writer.getByRole("button", { name: "Delete" }).click();
   await expect(writer).toHaveCount(0);

@@ -604,7 +604,7 @@ class ChatService:
         if skills_on:
             # Like memory, skills are the user's own: kept whatever the preset lists.
             tools[SKILL_USE.name] = SKILL_USE
-        if only_tools:
+        if only_tools is not None:  # [] = no tools at all
             tools = {n: t for n, t in tools.items() if n in only_tools}
         agent_defs: dict[str, tuple[str, str, list[str]]] = {}
         if s.enable_subagents:

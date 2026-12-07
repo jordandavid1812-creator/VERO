@@ -5,7 +5,7 @@
 // may only read; anything that writes, sends or deletes waits here for your approval.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type PendingAction, type ScheduledTask, type TaskRun } from "@/lib/api";
+import { api, type PendingAction, type Reviews, type ScheduledTask, type TaskRun } from "@/lib/api";
 import { errText } from "./KnowledgePanel";
 
 type Props = { onClose: () => void; onChanged?: () => void; onOpenChat?: (id: string) => void };
@@ -157,7 +157,7 @@ function TaskCard({
         >
           {t.enabled ? "Pause" : "Resume"}
         </button>
-        {!editing && (
+        {!editing && !t.review && (
           <button type="button" onClick={() => setEditing(true)} className={chip}>
             Edit
           </button>
@@ -191,9 +191,98 @@ function TaskCard({
   );
 }
 
+const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+function ReviewSettings({
+  reviews,
+  busy,
+  act,
+}: {
+  reviews: Reviews | null;
+  busy: boolean;
+  act: (fn: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const [dailyTime, setDailyTime] = useState(reviews?.daily?.time ?? "18:00");
+  const [weeklyTime, setWeeklyTime] = useState(reviews?.weekly?.time ?? "17:00");
+  const [day, setDay] = useState(reviews?.weekly?.day ?? "friday");
+  const tz = localZone();
+  const save = (kind: "daily" | "weekly", enabled: boolean, time: string, d?: string) =>
+    void act(() => api.setReview(kind, { enabled, time, day: d ?? null, timezone: tz }));
+  const dailyOn = !!reviews?.daily?.enabled;
+  const weeklyOn = !!reviews?.weekly?.enabled;
+  const small = "rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-zinc-100";
+  return (
+    <section aria-label="Reviews" className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+      <h3 className="text-sm font-medium text-zinc-200">Reviews</h3>
+      <p className="text-xs text-zinc-500">
+        A summary of what you did, open to-dos, deadlines and what&apos;s waiting for you, with a few suggested next
+        steps. Reviews only write; they use no tools.
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={dailyOn}
+            disabled={busy}
+            onChange={(e) => save("daily", e.target.checked, dailyTime)}
+          />
+          Daily review at
+        </label>
+        <input
+          type="time"
+          aria-label="Daily review time"
+          value={dailyTime}
+          disabled={busy}
+          onChange={(e) => setDailyTime(e.target.value)}
+          onBlur={() => dailyOn && dailyTime !== reviews?.daily?.time && save("daily", true, dailyTime)}
+          className={small}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={weeklyOn}
+            disabled={busy}
+            onChange={(e) => save("weekly", e.target.checked, weeklyTime, day)}
+          />
+          Weekly review on
+        </label>
+        <select
+          aria-label="Weekly review day"
+          value={day}
+          disabled={busy}
+          onChange={(e) => {
+            setDay(e.target.value);
+            if (weeklyOn) save("weekly", true, weeklyTime, e.target.value);
+          }}
+          className={small}
+        >
+          {DAYS.map((d) => (
+            <option key={d} value={d}>
+              {d[0].toUpperCase() + d.slice(1)}
+            </option>
+          ))}
+        </select>
+        <span>at</span>
+        <input
+          type="time"
+          aria-label="Weekly review time"
+          value={weeklyTime}
+          disabled={busy}
+          onChange={(e) => setWeeklyTime(e.target.value)}
+          onBlur={() => weeklyOn && weeklyTime !== reviews?.weekly?.time && save("weekly", true, weeklyTime, day)}
+          className={small}
+        />
+      </div>
+    </section>
+  );
+}
+
 export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
   const [tasks, setTasks] = useState<ScheduledTask[] | null>(null);
   const [actions, setActions] = useState<PendingAction[]>([]);
+  const [reviews, setReviews] = useState<Reviews | null>(null);
   const [request, setRequest] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -201,9 +290,10 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
 
   const load = useCallback(async () => {
     try {
-      const [t, a] = await Promise.all([api.tasks(), api.actions()]);
+      const [t, a, r] = await Promise.all([api.tasks(), api.actions(), api.reviews()]);
       setTasks(t);
       setActions(a);
+      setReviews(r);
     } catch (e) {
       setError(errText(e));
     }
@@ -299,6 +389,8 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
             </ul>
           </section>
         )}
+
+        {reviews !== null && <ReviewSettings reviews={reviews} busy={busy} act={act} />}
 
         <form onSubmit={create} className="space-y-2">
           <label htmlFor="task-request" className="block text-sm font-medium text-zinc-200">
