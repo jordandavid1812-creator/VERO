@@ -392,6 +392,14 @@ def test_text_and_image_attachments_reach_the_model(owner: TestClient) -> None:
     msgs = owner.get(f"/api/chats/{cid}").json()["messages"]
     assert msgs[0]["content"] == "Summarize"  # stored without the inlined file
     assert [a["name"] for a in msgs[0]["attachments"]] == ["brief.txt", "chart.png"]
+    # On a later turn the replayed history still names the earlier attachments.
+    owner.post(f"/api/chats/{cid}/messages", json={"content": "And again?"})
+    fake = owner.app.state.registry.resolve("fake:echo")[0]  # type: ignore[attr-defined]
+    first = fake.requests[-1].history[0].content
+    assert (
+        first.startswith("Summarize")
+        and "[Files attached to this message: brief.txt, chart.png]" in first
+    )
     # Image preview is served inline (sandboxed); the text file is a download.
     r = owner.get(f"/api/documents/{img.json()['id']}/file")
     assert r.headers["content-type"] == "image/png" and r.headers["content-disposition"].startswith(

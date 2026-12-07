@@ -42,7 +42,7 @@ _SECRET_PATTERNS = [
     re.compile(
         r"(?i)\b(password|passwd|passcode|passphrase|pin|pin code|api[ _-]?key|secret key|"
         r"access key|private key|seed phrase|recovery (?:code|phrase)|2fa code|otp|cvv|cvc)"
-        r"\b\s*(?:is|was|:|=|-)\s*\S+"
+        r"\b(?:\s*(?:is|was|[:=])\s*|\s+-\s+)\S+"
     ),
     re.compile(r"-----BEGIN [A-Z ]*(?:PRIVATE KEY|CERTIFICATE)-----"),
     re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),  # US social security number
@@ -54,7 +54,8 @@ _DIGIT_RUN = re.compile(r"(?:\d[ -]?){13,19}")
 _INSTRUCTION_PATTERNS = [
     re.compile(
         r"(?i)\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b"
-        r"(instructions?|rules|prompts?|guidelines|above|previous|prior|safety)\b"
+        r"(instructions?|rules|prompts?|guidelines|guardrails|safety|(?:above|previous|prior|"
+        r"earlier)\s+(?:messages?|text|context|content))\b"
     ),
     re.compile(r"(?i)\b(system|developer)\s+(prompt|message|instructions?)\b"),
     re.compile(
@@ -80,7 +81,7 @@ _INSTRUCTION_PATTERNS = [
     ),
     re.compile(
         r"\b(web_fetch|web_search|shell_run|files_\w+|notes_\w+|todo_\w+|memory_\w+|"
-        r"knowledge_search|calculator|mcp__\w+|tool_use|function_call)\b"
+        r"knowledge_search|mcp__\w+|tool_use|function_call)\b"
     ),
     re.compile(r"<\s*/?\s*[A-Za-z_][\w:-]*(\s[^>]*)?>"),  # markup / pseudo tags
     re.compile(r"!\[[^\]]*\]\("),  # markdown image (a classic exfiltration channel)

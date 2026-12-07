@@ -65,6 +65,15 @@ def _sources(request: ChatRequest) -> list[dict[str, Any]]:
     return list(rt.ctx.extra.get("citations") or []) if rt is not None else []
 
 
+def _with_attachment_note(m: Message) -> str:
+    """When history is replayed, earlier attachments are named so the model knows they
+    exist; their text is reachable through knowledge_search (this chat's files)."""
+    names = [a.get("name", "file") for a in (m.attachments or []) if isinstance(a, dict)]
+    if m.role != "user" or not names:
+        return m.content
+    return m.content + f"\n\n[Files attached to this message: {', '.join(names)}]"
+
+
 def _proposals(request: ChatRequest) -> list[str]:
     rt = request.runtime
     return list(rt.ctx.extra.get("memory_proposals") or []) if rt is not None else []
@@ -218,7 +227,7 @@ class ChatService:
             )
             last_seq = prior[-1].seq if prior else 0
             history = [
-                ChatTurn(role=m.role, content=m.content)  # type: ignore[arg-type]
+                ChatTurn(role=m.role, content=_with_attachment_note(m))  # type: ignore[arg-type]
                 for m in prior
                 if m.status == "complete" and m.role in ("user", "assistant")
             ]

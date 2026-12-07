@@ -198,6 +198,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setApprovals([]);
     setPending([]);
     setModel(detail.model);
+    void loadMemories(); // suggestions may have arrived from another tab or device
   }
 
   function newChat() {
@@ -573,11 +574,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
           <button
-            className="rounded-md px-2 py-1 md:hidden"
+            className="relative rounded-md px-2 py-1 md:hidden"
             aria-label="Open chats"
+            title={toReview.length ? "Memory suggestions are waiting for review" : undefined}
             onClick={() => setSidebarOpen(true)}
           >
             ☰
+            {toReview.length > 0 && (
+              <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-amber-500" />
+            )}
           </button>
           <h2 className="min-w-0 flex-1 truncate font-medium" data-testid="chat-title">
             {active?.title ?? "New chat"}

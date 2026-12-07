@@ -309,7 +309,8 @@ shell tools. Vero disables all of that explicitly:
   (tens of thousands of passages); very large libraries would need a vector index.
 - Changing the embedding model leaves older documents searchable by keywords only until they
   are uploaded again.
-- When a chat's history is replayed instead of resumed, earlier attachments are not re-sent.
+- When a chat's history is replayed instead of resumed, earlier attachments are named in the
+  history but not re-sent in full; the model reaches their text through `knowledge_search`.
 - Raising `VERO_UPLOAD_MAX_BYTES` also requires rebuilding the web app with the same value
   (its proxy buffers uploads up to a size fixed at build time).
 - Tools work with Claude models only. OpenAI-compatible endpoints remain chat-only.
