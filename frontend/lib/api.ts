@@ -927,7 +927,7 @@ export type UsageDashboard = {
   per_model: (UsageRow & { model: string; label: string })[];
   per_chat: (UsageRow & { id: string | null; title: string })[];
   per_user: (UsageRow & { name: string })[];
-  cache: { read_tokens: number; write_tokens: number; uncached_tokens: number; hit_rate: number; saved_usd: number | null };
+  cache: { read_tokens: number; write_tokens: number; uncached_tokens: number; hit_rate: number; saved_usd: number | null; disabled: boolean };
   routes: { at: string; route: string; model: string }[];
 };
 export const usageApi = {

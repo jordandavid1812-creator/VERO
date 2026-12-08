@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from vero.config import Settings
 from vero.providers.base import ChatProvider, ModelInfo
-from vero.providers.claude import ClaudeProvider
+from vero.providers.claude import ClaudeProvider, prompt_caching_disabled
 from vero.providers.fake import FakeProvider
 from vero.providers.openai_compat import OpenAICompatProvider
+
+log = logging.getLogger(__name__)
 
 
 class UnknownModelError(ValueError):
@@ -49,6 +52,11 @@ class ProviderRegistry:
 
 def build_registry(settings: Settings) -> ProviderRegistry:
     reg = ProviderRegistry()
+    if prompt_caching_disabled():
+        log.warning(
+            "DISABLE_PROMPT_CACHING is set: Claude requests won't reuse cached prompts, "
+            "so every turn pays full price for the system prompt, tools and history."
+        )
     reg.register(
         ClaudeProvider(
             models=settings.claude_models,

@@ -40,6 +40,7 @@ from vero.providers.base import (
     TurnDone,
     TurnError,
 )
+from vero.providers.claude import prompt_caching_disabled
 
 log = logging.getLogger(__name__)
 
@@ -483,6 +484,7 @@ def dashboard(
             "uncached_tokens": uncached,
             "hit_rate": round(cache_read / prompt_in, 4) if prompt_in else 0.0,
             "saved_usd": round(saved_usd, 6) if prices else None,
+            "disabled": prompt_caching_disabled(),
         },
         "routes": routes,
     }

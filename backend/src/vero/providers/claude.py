@@ -23,6 +23,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+import os
 import re
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -72,6 +73,13 @@ BUILTIN_DENY = [
 ]  # fmt: skip
 
 
+def prompt_caching_disabled() -> bool:
+    """True when the server's environment turns off the Claude CLI's prompt caching
+    (DISABLE_PROMPT_CACHING): every request then pays full price for its whole prompt."""
+    value = os.environ.get("DISABLE_PROMPT_CACHING", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 def not_a_command(prompt: str) -> str:
     """The CLI behind the Agent SDK reads a prompt that starts with "/" as one of its own
     slash commands (built-in ones included). A user's message is never a CLI command, so
@@ -97,15 +105,25 @@ def _result_text(content: Any) -> str:
     return "\n".join(parts)
 
 
-def user_content(prompt: str, request: ChatRequest) -> str | list[dict[str, Any]]:
-    """The user turn: attached PDFs and images first, then the text."""
+def user_content(
+    prompt: str, request: ChatRequest, history: str | None = None
+) -> str | list[dict[str, Any]]:
+    """The user turn: attached PDFs and images first, then the text. When the earlier
+    conversation is replayed, it goes first, as its own block: it is the part that repeats
+    from one turn to the next, so a cached prefix can cover it (prompt caching matches from
+    the start of the prompt)."""
     if not request.images and not request.documents:
         return prompt
+    lead: list[dict[str, Any]] = []
+    if history is not None:
+        lead = [{"type": "text", "text": history}]
+        prompt = not_a_command(request.user_message)
 
     def b64(data: bytes) -> str:
         return base64.b64encode(data).decode("ascii")
 
     return [
+        *lead,
         *(
             {
                 "type": "document",
@@ -319,8 +337,10 @@ class ClaudeProvider:
     # -- streaming chat ------------------------------------------------------------
     async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
         prompt = not_a_command(request.user_message)
+        history = None
         if request.history and not request.resume_session_id:
-            prompt = f"{render_history_block(request.history)}\n\n{request.user_message}"
+            history = render_history_block(request.history)
+            prompt = f"{history}\n\n{request.user_message}"
         rt = request.runtime
         has_tools = rt is not None and (rt.tools or getattr(rt, "agent_defs", None))
         system_prompt = request.system_prompt or DEFAULT_SYSTEM_PROMPT
@@ -345,7 +365,7 @@ class ClaudeProvider:
         if rt is not None:
             rt.bind(queue.put_nowait)
 
-        content = user_content(prompt, request)
+        content = user_content(prompt, request, history)
 
         async def pump() -> None:
             try:

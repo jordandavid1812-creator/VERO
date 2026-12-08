@@ -474,17 +474,20 @@ class ChatService:
                     )
                 assert runtime is not None
                 runtime.research_tools = frozenset(RESEARCH_TOOLS)
+            # Most stable first, so the cached prefix of the prompt lasts longest (prompt
+            # caching matches from the start): skills change least, then memories, and
+            # the chat's summary (added below) changes most.
             system_extra = ""
+            if runtime is not None and SKILL_USE.name in runtime.tools:
+                system_extra += skills_block(skills)
             if memory_on:
                 tools = runtime.tools if runtime is not None else {}
-                system_extra = memory_block(
+                system_extra += memory_block(
                     list_memories(db, user_id, "active"),
                     self.settings.memory_prompt_chars,
                     tools="memory_propose" in tools,
                     searchable="memory_search" in tools,
                 )
-            if runtime is not None and SKILL_USE.name in runtime.tools:
-                system_extra += skills_block(skills)
             model_content = content
             invoked = slash_skill(content)
             if connection_prompt is not None:

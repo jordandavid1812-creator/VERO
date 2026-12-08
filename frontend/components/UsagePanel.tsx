@@ -329,7 +329,13 @@ export default function UsagePanel({ onClose, onOpenChat }: Props) {
               <Tile
                 label="Prompt cache"
                 value={pct(d.cache.hit_rate * 100)}
-                note={d.cache.saved_usd !== null ? `saved ${usd(d.cache.saved_usd)}` : `${num(d.cache.read_tokens)} tokens reused`}
+                note={
+                  d.cache.disabled
+                    ? "turned off on the server"
+                    : d.cache.saved_usd !== null
+                      ? `saved ${usd(d.cache.saved_usd)}`
+                      : `${num(d.cache.read_tokens)} tokens reused`
+                }
               />
             </div>
             <DayChart d={d} />
