@@ -25,6 +25,7 @@ from vero.db import Database
 from vero.knowledge.chunking import chunk_sections
 from vero.knowledge.detect import UnsupportedFile, detect
 from vero.knowledge.embeddings import Embedder, EmbeddingError, from_blob, to_blob
+from vero.knowledge.images import ImageRejected, clean_image
 from vero.knowledge.parse import ParseError, run_parser
 from vero.models import Chunk, Document, KnowledgeBase
 
@@ -118,6 +119,12 @@ class KnowledgeService:
             kind = detect(filename, data)
         except UnsupportedFile as exc:
             raise UploadRejected(str(exc)) from None
+        if kind.kind == "image":
+            # Decoded and re-encoded from the pixels: EXIF (GPS), XMP and comments are gone.
+            try:
+                data = clean_image(data, kind.media_type)
+            except ImageRejected as exc:
+                raise UploadRejected(str(exc)) from None
         # Images in a knowledge base are read with OCR; in a chat the model sees them.
         image_in_kb = kind.kind == "image" and conversation_id is None
         if image_in_kb and not s.ocr_enabled:

@@ -33,6 +33,7 @@ class FakeProvider:
     def __init__(self, delay: float = 0.0) -> None:
         self.delay = delay
         self.requests: list[ChatRequest] = []
+        self.supports_documents = False  # tests turn it on to check native PDFs
 
     def models(self) -> list[ModelInfo]:
         return [
@@ -54,11 +55,14 @@ class FakeProvider:
         thinking = request.thinking or {}
         if thinking.get("type") == "adaptive" and thinking.get("display") == "summarized":
             yield Reasoning(f"Considered: {request.user_message[:60]}")
+        names = ", ".join(d.name for d in request.documents)
+        doc_note = f" [documents: {names}]" if names else ""
         reply = (
             MARKDOWN_REPLY
             if request.model == "markdown"
             else f"Echo: {request.user_message} (history={len(request.history)})"
             + (f" [images: {', '.join(i.name for i in request.images)}]" if request.images else "")
+            + doc_note
             + (" [summary]" if "<conversation_summary>" in request.system_extra else "")
         )
         for i in range(0, len(reply), 8):

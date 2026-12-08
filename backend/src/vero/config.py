@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # Attached files up to this many characters (in total) go straight into the
     # message; larger ones are searched with knowledge_search instead.
     inline_attachment_chars: int = Field(default=60_000, ge=0, le=500_000)
+    # PDFs up to this size and page count go to Claude as documents (it sees charts, scans
+    # and layout); larger ones, and other providers, get the extracted text.
+    pdf_native_max_bytes: int = Field(default=10_000_000, ge=0, le=32_000_000)
+    pdf_native_max_pages: int = Field(default=100, ge=0, le=600)
     # Text recognition for scanned PDFs and photos of documents (local, RapidOCR).
     # "auto": on when the OCR package is installed (it is, by default); "off": never.
     ocr: Literal["auto", "off"] = "auto"

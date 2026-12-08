@@ -29,7 +29,18 @@ from vero.knowledge.parse import ParseError, parse_docx, parse_file, run_parser
 from vero.knowledge.service import KnowledgeService, keyword_query, rrf
 from vero.providers.base import ApprovalNeeded, ProviderEvent
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+def _png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (40, 90, 200)).save(out, "PNG")
+    return out.getvalue()
+
+
+PNG = _png()
 
 
 # -- fixtures: real files built in the test --------------------------------------------

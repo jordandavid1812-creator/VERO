@@ -535,6 +535,23 @@ shell tools. Vero disables all of that explicitly:
     `test_sync_now_is_rate_limited`, `test_notion_token_is_encrypted_and_pages_are_read`,
     `test_a_refused_notion_token_is_reported`, `test_drive_folder_is_copied_read_only`.
 
+- ✅ (Interaction 1) **Vision: photos, screenshots, PDFs.**
+  - Every image is decoded and written again from its pixels on the server (also for knowledge
+    bases), so EXIF (GPS position, camera, time), XMP, ICC text and comments are dropped; the
+    EXIF orientation is applied first. The browser already re-encodes photos before upload
+    (so the position doesn't leave the device), but the server doesn't rely on it.
+  - Type checks: the extension and the bytes must agree (magic bytes), then the image must
+    decode as that format. SVG, HTML and programs are refused. Images over 50 megapixels are
+    refused before decoding (decompression bombs); the long side is capped at 2576 px.
+  - Files are stored under random 32-hex names in per-user folders; another user gets 404 for
+    the file, its details, and when trying to attach it to their own chat.
+  - A PDF sent natively is still outside content: the model is told so, and the turn is marked
+    as having read outside content (actions after it need approval as before).
+  - *Tests (`tests/test_vision.py`):* `test_exif_and_gps_are_stripped_and_orientation_kept`,
+    `test_png_text_chunks_are_stripped`, `test_large_images_are_scaled_down`,
+    `test_bad_files_are_refused`, `test_images_are_private_and_stored_under_random_names`,
+    `test_pdfs_go_to_the_model_as_documents`, `test_claude_receives_document_and_image_blocks`.
+
 - ✅ (Proactive 6) **Telegram.**
   - The webhook is the one `/api/` POST without a session or CSRF token (exact path only).
     Every call must carry the secret Telegram was given (`X-Telegram-Bot-Api-Secret-Token`),
@@ -663,6 +680,9 @@ shell tools. Vero disables all of that explicitly:
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
 ## Known gaps (as of M7)
+- Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
+  converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude
+  rasterizes PDF pages itself; non-Claude models get the PDF's text only.
 - Telegram was tested against a fake Telegram API, not a live bot. Text messages only (no
   photos, voice or files). Replies arrive when the turn is finished, not streamed. Telegram
   holds the messages (it isn't end-to-end encrypted for bots), so don't use it for anything you

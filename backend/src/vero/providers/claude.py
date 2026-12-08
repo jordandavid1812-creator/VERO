@@ -97,6 +97,34 @@ def _result_text(content: Any) -> str:
     return "\n".join(parts)
 
 
+def user_content(prompt: str, request: ChatRequest) -> str | list[dict[str, Any]]:
+    """The user turn: attached PDFs and images first, then the text."""
+    if not request.images and not request.documents:
+        return prompt
+
+    def b64(data: bytes) -> str:
+        return base64.b64encode(data).decode("ascii")
+
+    return [
+        *(
+            {
+                "type": "document",
+                "source": {"type": "base64", "media_type": d.media_type, "data": b64(d.data)},
+                "title": d.name[:200],
+            }
+            for d in request.documents
+        ),
+        *(
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": i.media_type, "data": b64(i.data)},
+            }
+            for i in request.images
+        ),
+        {"type": "text", "text": prompt},
+    ]
+
+
 async def _one_message(content: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
     yield {
         "type": "user",
@@ -142,6 +170,7 @@ _RESULT_ERRORS = {
 
 class ClaudeProvider:
     name = "claude"
+    supports_documents = True  # PDFs go in as document blocks
     supports_tools = True
 
     def __init__(
@@ -316,22 +345,7 @@ class ClaudeProvider:
         if rt is not None:
             rt.bind(queue.put_nowait)
 
-        content: str | list[dict[str, Any]] = prompt
-        if request.images:
-            content = [
-                *(
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": img.media_type,
-                            "data": base64.b64encode(img.data).decode("ascii"),
-                        },
-                    }
-                    for img in request.images
-                ),
-                {"type": "text", "text": prompt},
-            ]
+        content = user_content(prompt, request)
 
         async def pump() -> None:
             try:

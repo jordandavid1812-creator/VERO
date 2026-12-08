@@ -33,6 +33,7 @@ import {
   type ThinkingMode,
   type User,
 } from "@/lib/api";
+import { namePasted, prepareImage } from "@/lib/images";
 import Markdown from "./Markdown";
 import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
@@ -590,7 +591,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     const failures: string[] = [];
     for (const f of list) {
       try {
-        const doc = await uploadFile({ chatId }, f);
+        const doc = await uploadFile({ chatId }, await prepareImage(f));
         setPending((p) => [...p, doc]);
       } catch (err) {
         failures.push(`${f.name}: ${errText(err)}`);
@@ -1678,6 +1679,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 setSlashIndex(0);
               }}
               onKeyDown={onKeyDown}
+              onPaste={(e) => {
+                // Pasted screenshots and copied files are attached; pasted text stays text.
+                const files = Array.from(e.clipboardData.files);
+                if (!files.length) return;
+                e.preventDefault();
+                void attachFiles(files.map(namePasted));
+              }}
               placeholder={dragOver ? "Drop files to attach them" : "Ask Vero anything…"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
             />

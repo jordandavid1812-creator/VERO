@@ -12,6 +12,8 @@ export const SETUP_CODE = "e2e-setup-code";
 const backend = path.resolve(__dirname, "../backend");
 const python = path.join(backend, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const mcpConfig = path.join(dataDir, "mcp.json");
+// Windows reuses process ids: start from an empty folder so an earlier run's data can't leak in.
+fs.rmSync(dataDir, { recursive: true, force: true });
 fs.mkdirSync(dataDir, { recursive: true });
 fs.writeFileSync(
   mcpConfig,

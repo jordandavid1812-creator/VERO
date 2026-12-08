@@ -118,6 +118,7 @@ vero/
 | Connected | Gmail and Google Calendar (your own Google OAuth client): search and read mail, save drafts, list events; **sending an email and creating an event always ask you first** and show the exact message or event. Least-privilege scopes, tokens encrypted on the server, refreshed server-side, revoked on disconnect | ✅ Proactive 4 |
 | Connected | Notes and files (Settings → Notes and files): a read-only copy of an Obsidian vault folder on the server, the Notion pages you share with an integration, or a Google Drive folder, each in its own knowledge base. Synced hourly to daily or on demand, **only changed items copied again** (modified time, then SHA-256); deletions followed. Vero never writes back | ✅ Proactive 5 |
 | Connected | Telegram: pair your account with a one-time code, then chat with Vero from Telegram. Reading works there; adding or updating a note or to-do can be approved with a button; **anything that sends, deletes, books or pays must be confirmed in the web app**. Unpaired accounts are ignored | ✅ Proactive 6 |
+| Vision | Paste screenshots (Ctrl+V), drag and drop or pick photos and PDFs. Photos are scaled down and re-encoded in the browser, then cleaned again on the server: **location (EXIF/GPS) and other metadata are removed** before storing. PDFs up to 10 MB and 100 pages reach Claude as documents (it sees charts, scans and layout); others are read as text | ✅ Interaction 1 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration
@@ -159,6 +160,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_SETTINGS_FILE` | `<data>/settings.json` | Server layer of the layered settings (see below) |
 | `VERO_USER_STORAGE_QUOTA_BYTES` | `1000000000` | Upload storage per user |
 | `VERO_PARSE_TIMEOUT_SECONDS` | `60` | Files are read in a separate process that is killed after this |
+| `VERO_PDF_NATIVE_MAX_BYTES` / `VERO_PDF_NATIVE_MAX_PAGES` | `10000000` / `100` | Attached PDFs up to this size go to Claude as documents; larger ones as extracted text |
 | `VERO_INLINE_ATTACHMENT_CHARS` | `60000` | Attached text up to this size goes straight into the message |
 | `VERO_EMBEDDING_PROVIDER` | `none` | `openai_compat` turns on vector search (any `/v1/embeddings` API: OpenAI, Voyage, Ollama, LM Studio) |
 | `VERO_EMBEDDING_BASE_URL` / `VERO_EMBEDDING_MODEL` / `EMBEDDING_API_KEY` | – | The embedding service. Operator config, like `VERO_OPENAI_COMPAT` |

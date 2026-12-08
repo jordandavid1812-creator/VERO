@@ -41,6 +41,16 @@ class ImageInput:
 
 
 @dataclass
+class DocumentInput:
+    """A PDF attached to the user's message, for providers that read documents natively
+    (pages as images and text). Others get the extracted text instead."""
+
+    name: str
+    media_type: str
+    data: bytes
+
+
+@dataclass
 class ChatRequest:
     model: str  # provider-local model name
     system_prompt: str | None
@@ -53,6 +63,7 @@ class ChatRequest:
     # Tool runtime for this turn (None: no tools). Typed loosely to avoid an import cycle.
     runtime: Any = None
     images: list[ImageInput] = field(default_factory=list)
+    documents: list[DocumentInput] = field(default_factory=list)
     # Appended to the system prompt (e.g. the user's saved memories).
     system_extra: str = ""
     # Thinking mode (services/modes.py). None: the provider's default.
