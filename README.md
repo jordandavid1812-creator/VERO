@@ -117,6 +117,7 @@ vero/
 | Proactive | Daily and weekly reviews (optional, in the Tasks panel): what you did, open and overdue to-dos, deadlines in the next 14 days, memory and graph suggestions, approvals and watcher news waiting, and 2 to 4 suggested next steps | ✅ Proactive 3 |
 | Connected | Gmail and Google Calendar (your own Google OAuth client): search and read mail, save drafts, list events; **sending an email and creating an event always ask you first** and show the exact message or event. Least-privilege scopes, tokens encrypted on the server, refreshed server-side, revoked on disconnect | ✅ Proactive 4 |
 | Connected | Notes and files (Settings → Notes and files): a read-only copy of an Obsidian vault folder on the server, the Notion pages you share with an integration, or a Google Drive folder, each in its own knowledge base. Synced hourly to daily or on demand, **only changed items copied again** (modified time, then SHA-256); deletions followed. Vero never writes back | ✅ Proactive 5 |
+| Connected | Telegram: pair your account with a one-time code, then chat with Vero from Telegram. Reading works there; adding or updating a note or to-do can be approved with a button; **anything that sends, deletes, books or pays must be confirmed in the web app**. Unpaired accounts are ignored | ✅ Proactive 6 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration
@@ -167,6 +168,8 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_ENABLE_SCHEDULER` | `true` | Run scheduled tasks, reviews and watchers in the API process |
 | `VERO_GOOGLE_CLIENT_ID` / `VERO_GOOGLE_CLIENT_SECRET` | – | Your Google OAuth client, for Gmail and Calendar (see below). Off when unset |
 | `VERO_OBSIDIAN_VAULTS` | – | Obsidian vaults on this server the owner may sync: `name=/path/to/vault,other=/path`. Only the owner sees them |
+| `VERO_TELEGRAM_BOT_TOKEN` / `VERO_TELEGRAM_WEBHOOK_SECRET` | – | Your Telegram bot (from @BotFather) and a random secret of 32+ letters, digits, `_` or `-` that Telegram sends with every update. Off unless both are set |
+| `VERO_TELEGRAM_BOT_USERNAME` | – | The bot's username, for the "Open in Telegram" pairing link |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
 
 ### Connections (MCP), hooks and skills
@@ -328,6 +331,20 @@ needs one Google OAuth client, which you create (Vero never uses a shared one):
 Scopes asked for: `openid email`; for Gmail `gmail.readonly` + `gmail.compose`; for Calendar
 `calendar.events`; for Drive `drive.readonly` (enable the **Google Drive API** too). Only the
 boxes the person ticks are asked for.
+
+### Telegram
+
+1. Create a bot with @BotFather and copy its token.
+2. Make a secret: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+3. Put them in `.env` as `VERO_TELEGRAM_BOT_TOKEN` and `VERO_TELEGRAM_WEBHOOK_SECRET` (and the
+   bot's name as `VERO_TELEGRAM_BOT_USERNAME`), and restart. The server must be reachable over
+   https at `VERO_PUBLIC_ORIGIN`.
+4. As the owner, open **Settings → Connected accounts → Telegram** and click **Connect the bot
+   to this server** (this registers the webhook with the secret).
+5. Each person clicks **Pair Telegram** and sends the one-time code to the bot.
+
+In Telegram, `/new` starts a new chat and `/help` explains. Each Telegram chat is also a
+normal chat in the web app.
 
 ### Notes and files
 

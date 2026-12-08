@@ -25,15 +25,20 @@ def new_csrf_token() -> str:
 
 
 class CSRFMiddleware:
-    def __init__(self, app: ASGIApp, allowed_origins: set[str]) -> None:
+    def __init__(
+        self, app: ASGIApp, allowed_origins: set[str], exempt: set[str] | None = None
+    ) -> None:
         self.app = app
         self.allowed_origins = {o.rstrip("/") for o in allowed_origins}
+        # Exact paths authenticated another way (a webhook's shared secret), never prefixes.
+        self.exempt = frozenset(exempt or ())
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
             scope["type"] != "http"
             or scope["method"] in SAFE_METHODS
             or not scope["path"].startswith("/api/")
+            or scope["path"] in self.exempt
         ):
             await self.app(scope, receive, send)
             return

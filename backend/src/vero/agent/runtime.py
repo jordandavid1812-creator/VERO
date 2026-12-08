@@ -60,6 +60,7 @@ class Unattended:
     run_id: str | None
     allowed_urls: set[str] = field(default_factory=set)
     queued: list[str] = field(default_factory=list)
+    queued_message: str | None = None  # what the model is told when something is queued
 
 
 QUEUED_MESSAGE = (
@@ -235,7 +236,7 @@ class ToolRuntime:
                 tainted=self.tainted,
             )
             db.commit()
-        return False, QUEUED_MESSAGE
+        return False, u.queued_message or QUEUED_MESSAGE
 
     async def _ask(self, tool: str, args: dict[str, Any], tool_use_id: str | None) -> str:
         risk, once = self.approval_kind(tool)

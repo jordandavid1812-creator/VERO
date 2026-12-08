@@ -63,6 +63,10 @@ export default defineConfig({
         VERO_UPLOAD_MAX_BYTES: "40000000",
         VERO_MCP_CONFIG: mcpConfig,
         VERO_OBSIDIAN_VAULTS: `notes=${vaultDir}`,
+        // A dummy bot: pairing codes work; nothing here calls Telegram.
+        VERO_TELEGRAM_BOT_TOKEN: "123456789:e2e_dummy_token_not_real_000000000",
+        VERO_TELEGRAM_WEBHOOK_SECRET: "e2e_webhook_secret_0123456789abcdef",
+        VERO_TELEGRAM_BOT_USERNAME: "vero_e2e_bot",
       },
     },
     {

@@ -535,6 +535,33 @@ shell tools. Vero disables all of that explicitly:
     `test_sync_now_is_rate_limited`, `test_notion_token_is_encrypted_and_pages_are_read`,
     `test_a_refused_notion_token_is_reported`, `test_drive_folder_is_copied_read_only`.
 
+- ✅ (Proactive 6) **Telegram.**
+  - The webhook is the one `/api/` POST without a session or CSRF token (exact path only).
+    Every call must carry the secret Telegram was given (`X-Telegram-Bot-Api-Secret-Token`),
+    compared in constant time; without it: 401, before the body is read. Bodies over 1 MB are
+    refused; repeated update ids are handled once. Telegram is off unless the secret is set and
+    well-formed.
+  - Pairing: a one-time code (8 characters from 32, 10 minutes, stored only as SHA-256, a new
+    code cancels the old). Wrong codes: 5 per Telegram account and 50 overall per 10 minutes,
+    then ignored. A Telegram account pairs with one Vero user at most; groups are ignored.
+  - Messages from unpaired accounts are ignored: no reply, no model call, nothing stored.
+  - A Telegram turn runs unattended: reads work, everything else is queued. Only adding or
+    updating a note or to-do (Vero-internal) may be approved with a Telegram button, and only
+    if no outside content was read first. Sending, deleting, booking, paying, shell, MCP and
+    account tools must be confirmed in the web app. A button press is re-checked on the server
+    (paired account, the action is theirs and pending, the tool is on the list), so a forged
+    press can't approve more. Approving still runs the current permission rules and hooks.
+  - Replies are plain text with link previews off, so a URL in a reply never makes Telegram
+    fetch it. The bot token is never logged (httpx at WARNING, a redaction pattern for bot
+    tokens) and never appears in errors.
+  - *Tests (`tests/test_telegram.py`):* `test_webhook_secret_is_verified`,
+    `test_off_without_a_good_secret`, `test_repeated_updates_are_handled_once`,
+    `test_unpaired_accounts_are_ignored`, `test_pairing_code_is_one_use_hashed_and_expires`,
+    `test_wrong_codes_are_rate_limited`, `test_an_account_paired_elsewhere_is_refused`,
+    `test_a_telegram_turn_reads_and_queues_the_rest`,
+    `test_buttons_only_for_this_users_safe_untainted_actions`,
+    `test_the_bot_token_never_shows_in_errors_or_logs`.
+
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
   URLs and non-canonical numeric hosts (`2130706433`, `0x7f.1`, `127.1`, octal). DNS is resolved
@@ -636,6 +663,11 @@ shell tools. Vero disables all of that explicitly:
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
 ## Known gaps (as of M7)
+- Telegram was tested against a fake Telegram API, not a live bot. Text messages only (no
+  photos, voice or files). Replies arrive when the turn is finished, not streamed. Telegram
+  holds the messages (it isn't end-to-end encrypted for bots), so don't use it for anything you
+  wouldn't put in a Telegram chat. WhatsApp is not built. Repeated-update tracking is in memory
+  (one API process).
 - Notes and files: Notion and Drive were tested against fakes, not live accounts. Notion pages
   are copied as text (headings, lists, quotes, to-dos, three levels deep); tables, embedded
   databases and images are not. A Notion source copies every page shared with the integration

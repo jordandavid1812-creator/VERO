@@ -116,6 +116,11 @@ class Settings(BaseSettings):
     # Google sign-in for Gmail and Calendar (your own OAuth client; off when unset).
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
+    # Telegram bot (chat with Vero from Telegram). Off unless both are set; the secret
+    # (32+ letters, digits, _ or -) is what Telegram sends back on every webhook call.
+    telegram_bot_token: SecretStr | None = None
+    telegram_webhook_secret: SecretStr | None = None
+    telegram_bot_username: str | None = None
     # Obsidian vaults on this server the owner may sync: "name=/path,other=/path".
     obsidian_vaults: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
     # Saved memories per user, and proposals waiting for review.

@@ -467,6 +467,34 @@ class OAuthState(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class TelegramLink(Base):
+    """A Telegram account paired with a Vero user (one each way)."""
+
+    __tablename__ = "telegram_links"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    telegram_user_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    chat_id: Mapped[str] = mapped_column(String(32))
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TelegramPairing(Base):
+    """A one-time pairing code, stored only as its SHA-256."""
+
+    __tablename__ = "telegram_pairings"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(code)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SyncSource(Base):
     """An Obsidian folder, a Notion workspace or a Google Drive folder copied (read-only)
     into a knowledge base of its own."""

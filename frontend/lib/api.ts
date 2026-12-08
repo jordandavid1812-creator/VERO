@@ -171,6 +171,13 @@ export type TaskBody = {
 export type Integrations = {
   google: { available: boolean; connected: boolean; email: string | null; services: string[]; scopes: string[] };
 };
+export type TelegramStatus = {
+  available: boolean;
+  bot_username: string | null;
+  paired: boolean;
+  username: string | null;
+  paired_at: string | null;
+};
 export type GoogleService = "email" | "calendar" | "drive";
 export type SyncKind = "obsidian" | "notion" | "drive";
 export type SyncSource = {
@@ -602,6 +609,10 @@ export const api = {
   integrations: () => request<Integrations>("GET", "/api/integrations"),
   startGoogle: (services: GoogleService[]) =>
     request<{ url: string }>("POST", "/api/integrations/google/start", { services }),
+  telegram: () => request<TelegramStatus>("GET", "/api/telegram"),
+  pairTelegram: () => request<{ code: string; expires_at: string; link: string | null }>("POST", "/api/telegram/pair"),
+  unpairTelegram: () => request<void>("DELETE", "/api/telegram"),
+  setupTelegram: () => request<{ ok: boolean }>("POST", "/api/telegram/setup"),
   syncSources: () => request<SyncOverview>("GET", "/api/sync"),
   addSyncSource: (body: SyncBody) => request<SyncSource>("POST", "/api/sync", body),
   editSyncSource: (id: string, body: { name?: string; interval_minutes?: number; enabled?: boolean }) =>

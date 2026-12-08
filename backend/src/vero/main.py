@@ -30,6 +30,7 @@ from vero.api import (
     shares,
     sync,
     tasks,
+    telegram,
     tools_api,
     watchers,
 )
@@ -51,6 +52,7 @@ from vero.services.accounts import issue_setup_token
 from vero.services.chat import ChatService
 from vero.services.sync import SyncRunner
 from vero.services.tasks import TaskRunner
+from vero.services.telegram import TelegramService
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
 from vero.services.watchers import WatchRunner
 
@@ -113,6 +115,8 @@ def create_app(
         level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     install_log_redaction()
+    # httpx logs every request URL at INFO, and Telegram's URLs hold the bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(settings.resolved_database_url)
@@ -175,6 +179,7 @@ def create_app(
     app.state.tasks = TaskRunner(db, settings, app.state.chat)
     app.state.watchers = WatchRunner(db, settings)
     app.state.sync = SyncRunner(db, settings, app.state.knowledge, app.state.secret_box)
+    app.state.telegram = TelegramService(db, settings, app.state.chat)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -182,7 +187,10 @@ def create_app(
     app.state.setup_token = _setup_token(settings, db)
 
     # Order: outermost first. No CORS middleware on purpose: same-origin only.
-    app.add_middleware(CSRFMiddleware, allowed_origins={settings.public_origin})
+    # The Telegram webhook carries no cookies; it's checked by its own secret header instead.
+    app.add_middleware(
+        CSRFMiddleware, allowed_origins={settings.public_origin}, exempt={telegram.WEBHOOK_PATH}
+    )
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
 
     app.include_router(auth.router)
@@ -202,6 +210,7 @@ def create_app(
     app.include_router(watchers.router)
     app.include_router(integrations.router)
     app.include_router(sync.router)
+    app.include_router(telegram.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
