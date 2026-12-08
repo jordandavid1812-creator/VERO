@@ -29,6 +29,7 @@ dependencies = [
 
 [project.scripts]
 vero = "vero.cli:main"
+vero-eval = "vero.evals:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]

@@ -167,6 +167,11 @@ class FakeProvider:
             # Sampling: echo the last request line, so tests can see the round trip.
             last = prompt.rsplit("[user]\n", 1)[-1].split("\n\n(Answer", 1)[0]
             return Completion(text=f"Model says: {last[:200]}", cost_usd=0.001)
+        if system_prompt.startswith("You grade"):
+            # Eval grader: "BAD" in the answer scores low, anything else full marks.
+            answer = prompt.split("<answer>", 1)[-1]
+            score = 0.2 if "BAD" in answer else 1.0
+            return Completion(text=json.dumps({"score": score, "reason": "fake"}), cost_usd=0.0001)
         if system_prompt.startswith("You sort messages"):
             # Auto mode's classifier: a word from the message decides.
             for level in ("complex", "simple", "normal"):

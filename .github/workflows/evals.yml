@@ -1,0 +1,75 @@
+name: Evals
+
+# Quality tests, run when what shapes the answers changes: the system prompt and tool
+# guidance, thinking modes and Auto routing, model settings, the self-check, or the cases.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/src/vero/providers/**"
+      - "backend/src/vero/services/modes.py"
+      - "backend/src/vero/services/router.py"
+      - "backend/src/vero/services/selfcheck.py"
+      - "backend/src/vero/services/memory.py"
+      - "backend/src/vero/config.py"
+      - "backend/src/vero/evals.py"
+      - "evals/**"
+      - ".github/workflows/evals.yml"
+  pull_request:
+    paths:
+      - "backend/src/vero/providers/**"
+      - "backend/src/vero/services/modes.py"
+      - "backend/src/vero/services/router.py"
+      - "backend/src/vero/services/selfcheck.py"
+      - "backend/src/vero/services/memory.py"
+      - "backend/src/vero/config.py"
+      - "backend/src/vero/evals.py"
+      - "evals/**"
+      - ".github/workflows/evals.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.13"
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      # The harness and every case, with the test model: no key, no cost.
+      - name: Harness check
+        run: uv run vero-eval --model fake:echo --grader none --reports ../evals/reports-check
+      # The real run needs the repository secret ANTHROPIC_API_KEY. Without it (forks,
+      # or before the owner adds it) this step says so and passes.
+      - name: Evals against Claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice::ANTHROPIC_API_KEY is not set for this repository: Claude evals skipped."
+            exit 0
+          fi
+          # Compared with the committed baseline: a case that passed there and fails now,
+          # or a score drop of more than 0.05, fails this job.
+          uv run vero-eval --model claude:claude-sonnet-5-5 --grader claude:claude-haiku-5-5 \
+            --baseline ../evals/baseline/claude_claude-sonnet-5-5.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-reports
+          path: |
+            evals/reports/
+            evals/reports-check/
+          if-no-files-found: ignore

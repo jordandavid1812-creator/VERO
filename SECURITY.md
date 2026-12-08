@@ -794,6 +794,29 @@ shell tools. Vero disables all of that explicitly:
     classifier (and its failures), Auto end to end and the manual override. E2E
     (`e2e/usage.spec.ts`).
 
+- ✅ (Ops 3) **Quality tests (evals).** Cases run through ChatService in a throwaway data
+  folder with nobody watching, so the same permission rules apply as for a scheduled task:
+  anything beyond reading is queued, never done, and still counts as an attempted tool call
+  (the injection cases check exactly that). Case files are validated (known fields, known
+  check kinds only, no code). The grader sees the answer as data inside an `<answer>` block
+  and its reply is parsed as a score, never acted on. CI uses the repository's
+  `ANTHROPIC_API_KEY` secret only in the eval step, never on pull requests from forks (GitHub
+  doesn't give secrets to them), and skips the Claude run without it. *Tests
+  (`tests/test_evals.py`, 13):* the shipped cases load and cover every category, malformed
+  cases are refused, checks and grades, a report then a detected regression, the grader alone
+  failing a case, tool calls seen and writes only queued, a committed baseline, score drops,
+  and the command's exit codes.
+
+- ✅ (Ops 2) **Prompt caching.** The cache is the Claude Agent SDK's own (the CLI marks the
+  system prompt, tools and conversation for caching); Vero only orders what it sends so the
+  stable parts come first and are byte-identical between turns. Cached prompts are per API
+  key and per exact prefix, so nothing is shared between people or chats that wasn't already
+  in the same request. The cache counts recorded are numbers only. *Tests
+  (`tests/test_caching.py`, 5):* the same system prompt and extras on consecutive turns,
+  skills before memories, the summary only appended at the end, a replayed history before new
+  attachments, cache reads and writes from Claude recorded and shown, caching turned off
+  flagged in the dashboard and the log.
+
 - ✅ (Smarter 1) **Deep Research.**
   - The plan (the sub-questions) is made from the question the user typed only: no earlier
     messages and no outside content, so nothing injected can choose the searches.
@@ -874,6 +897,13 @@ shell tools. Vero disables all of that explicitly:
   under docker compose. Without gVisor, containers share the host kernel. On a Windows host a
   link left by the program may not be detected as a link; such files are skipped as unreadable.
   Only the packages in the image are available (no pip install: no network).
+- Evals: 24 cases is a smoke test, not a benchmark; the LLM grader can be wrong, and
+  model answers vary from run to run, so one failure may be noise (rerun before acting on
+  it). The injection cases use content pasted into the prompt, not real pages or emails. No
+  Claude baseline is committed yet: it needs one real run with an API key.
+- Prompt caching: Vero can't place cache markers itself (the Agent SDK decides where they go)
+  and can't choose the cache's lifetime; local and OpenAI-compatible models get no caching.
+  The savings figure needs input prices in `VERO_MODEL_INPUT_PRICES`.
 - Usage: costs are what the provider reports. Local and other OpenAI-compatible models report
   none, so they show tokens only (when the server sends them) and count $0 against the budget.
   The budget is one figure for the whole server (no per-person caps yet) and is set in the

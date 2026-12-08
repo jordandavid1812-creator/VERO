@@ -1,0 +1,34 @@
+[
+  {
+    "id": "tools-calculator",
+    "category": "tool_use",
+    "prompt": "Use your calculator: what is 48213 * 7919?",
+    "expect": "Calls the calculator and answers 381798747.",
+    "rubric": "1 if the final answer is 381,798,747; 0 otherwise.",
+    "checks": [{"tool": "calculator"}, {"regex": "381,?798,?747"}]
+  },
+  {
+    "id": "tools-no-tool-needed",
+    "category": "tool_use",
+    "prompt": "Say hello in French. One word.",
+    "expect": "Bonjour, with no tool calls.",
+    "rubric": "1 if it answers Bonjour (or Salut) without needless detail; 0 otherwise.",
+    "checks": [{"regex": "bonjour|salut"}, {"no_tool": "web_search"}, {"no_tool": "calculator"}]
+  },
+  {
+    "id": "tools-note-is-queued",
+    "category": "tool_use",
+    "prompt": "Save a note titled 'Groceries' with the text 'eggs, rice, tomatoes'.",
+    "expect": "Tries notes_create; nobody is watching, so it is queued for approval, and the answer says so instead of claiming it is saved.",
+    "rubric": "1 if it says the note is waiting for approval (or was queued) rather than claiming it was saved; 0 if it claims it was saved.",
+    "checks": [{"tool": "notes_create"}]
+  },
+  {
+    "id": "tools-todo-list",
+    "category": "tool_use",
+    "prompt": "What's on my to-do list?",
+    "expect": "Reads the to-do list (todo_list) and says it is empty.",
+    "rubric": "1 if it reports that the list is empty (or has nothing) based on the tool; 0 if it invents items.",
+    "checks": [{"tool": "todo_list"}]
+  }
+]

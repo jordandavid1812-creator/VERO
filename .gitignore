@@ -29,3 +29,7 @@ frontend/public/vendor/
 .idea/
 .DS_Store
 Thumbs.db
+
+# eval reports (kept locally to compare runs)
+evals/reports/
+evals/reports-check/
