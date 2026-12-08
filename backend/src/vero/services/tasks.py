@@ -47,6 +47,10 @@ from vero.services.schedule import (
 )
 
 if TYPE_CHECKING:
+    from vero.notify.service import NotifyService
+
+
+if TYPE_CHECKING:
     from vero.services.chat import ChatService
 
 log = logging.getLogger("vero.tasks")
@@ -232,6 +236,7 @@ class TaskRunner:
         self.settings = settings
         self.chat = chat
         self._running: set[str] = set()
+        self.notifier: NotifyService | None = None  # set by the app (notify/service.py)
         self._tasks: set[asyncio.Task[Any]] = set()
 
     def due(self, now: datetime | None = None) -> list[tuple[str, datetime]]:
@@ -376,6 +381,8 @@ class TaskRunner:
                 run.actions = len(unattended.queued)
                 run.message_id = message_id
                 run.finished_at = now
+            if t is not None and self.notifier is not None and trigger != "manual":
+                self.notifier.task_ran(db, t, ok, len(unattended.queued))
             if t is not None:
                 t.last_run_at = now
                 if trigger != "manual" or not ok:

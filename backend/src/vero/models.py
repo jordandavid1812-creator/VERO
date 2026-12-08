@@ -249,6 +249,8 @@ class Todo(Base):
     remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the reminder was sent (so it's sent once).
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class KnowledgeBase(Base):
@@ -428,6 +430,9 @@ class ScheduledTask(Base):
     )
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retries: Mapped[int] = mapped_column(Integer, default=0)  # failed attempts in a row
+    # Where to tell the user a run finished: push | email | telegram (the in-app list always).
+    # None: the user's default channels.
+    notify_channels: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
@@ -574,6 +579,7 @@ class Watcher(Base):
     last_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # ok | error
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
     failures: Mapped[int] = mapped_column(Integer, default=0)  # failed checks in a row
+    notify_channels: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -801,3 +807,57 @@ class VoiceClip(Base):
     transcript: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+
+class Notification(Base):
+    """Something Vero tells the user: always in the app's list, and on the channels in
+    `pending` (push, email, telegram) unless it's quiet hours. Text comes from Vero's own
+    templates, never from a web page, email or model output."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # task | watcher | reminder | test
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(500), default="")
+    link: Mapped[str] = mapped_column(String(200), default="/")  # a path in the app
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pending: Mapped[list[str]] = mapped_column(JSON, default=list)
+    delivered: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1000), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    label: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class NotifySettings(Base):
+    """Per user: email address (verified by a code), quiet hours and default channels."""
+
+    __tablename__ = "notify_settings"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    code_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    codes_sent: Mapped[int] = mapped_column(Integer, default=0)  # in the current hour
+    codes_window: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    quiet_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "22:00"
+    quiet_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "07:00"
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    channels: Mapped[list[str]] = mapped_column(JSON, default=list)

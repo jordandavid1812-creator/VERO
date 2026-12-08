@@ -139,6 +139,8 @@ export type ScheduledTask = {
   retries: number;
   conversation_id: string | null;
   last_run: TaskRun | null;
+  /** null: the user's default channels. */
+  notify_channels: NotifyChannel[] | null;
 };
 export type ReviewSetting = {
   enabled: boolean;
@@ -228,6 +230,7 @@ export type Watcher = {
   last_error: string | null;
   failures: number;
   unseen: number;
+  notify_channels: NotifyChannel[] | null;
 };
 export type WatcherBody = {
   url?: string;
@@ -863,6 +866,47 @@ export const voiceApi = {
     if (!res.ok) throw new ApiError(res.status, await errorText(res));
     return res.arrayBuffer();
   },
+};
+
+export type NotifyChannel = "push" | "email" | "telegram";
+export type AppNotification = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string;
+  created_at: string;
+  read: boolean;
+  delivered: Record<string, string>;
+};
+export type NotifySettings = {
+  available: NotifyChannel[];
+  channels: NotifyChannel[];
+  quiet_start: string | null;
+  quiet_end: string | null;
+  timezone: string;
+  email: string | null;
+  email_verified: boolean;
+  telegram_paired: boolean;
+  push_key: string;
+  browsers: { id: string; label: string }[];
+};
+
+export const notifyApi = {
+  list: () => request<{ items: AppNotification[]; unread: number }>("GET", "/api/notifications"),
+  markRead: () => request<void>("POST", "/api/notifications/read"),
+  settings: () => request<NotifySettings>("GET", "/api/notifications/settings"),
+  save: (body: Partial<Pick<NotifySettings, "channels" | "quiet_start" | "quiet_end" | "timezone">>) =>
+    request<NotifySettings>("PUT", "/api/notifications/settings", body),
+  subscribe: (body: { endpoint: string; p256dh: string; auth: string; label: string }) =>
+    request<void>("POST", "/api/notifications/push", body),
+  unsubscribe: (endpoint: string) => request<void>("POST", "/api/notifications/push/remove", { endpoint }),
+  removeBrowser: (id: string) => request<void>("DELETE", `/api/notifications/push/${encodeURIComponent(id)}`),
+  setEmail: (email: string) => request<void>("POST", "/api/notifications/email", { email }),
+  verifyEmail: (code: string) => request<void>("POST", "/api/notifications/email/verify", { code }),
+  test: () => request<void>("POST", "/api/notifications/test"),
+  setChannels: (kind: "task" | "watcher", id: string, channels: NotifyChannel[] | null) =>
+    request<void>("PUT", `/api/notifications/channels/${kind}/${encodeURIComponent(id)}`, { channels }),
 };
 
 export async function streamMessage(

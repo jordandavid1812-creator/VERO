@@ -68,6 +68,7 @@ filterwarnings = ["error::DeprecationWarning:vero.*"]
 
 [dependency-groups]
 dev = [
+    "http-ece>=1.2.1",
     "mypy>=1.13",
     "pip-audit>=2.7",
     "pytest>=8.3",

@@ -59,6 +59,7 @@ class WatcherOut(BaseModel):
     last_error: str | None
     failures: int
     unseen: int = 0
+    notify_channels: list[str] | None = None
 
 
 class EventOut(BaseModel):

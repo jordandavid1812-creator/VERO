@@ -124,6 +124,16 @@ class Settings(BaseSettings):
     voice_tts_voice: str = "alloy"
     voice_tts_api_key: SecretStr | None = None
     voice_max_seconds: int = Field(default=120, ge=5, le=600)
+    # Notifications by email: an SMTP server you control or trust (only ever sends to the
+    # address each user verified with a code). Off unless host and from are set.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from: str | None = None
+    # Web Push: who runs this server (mailto: or https:); defaults to the public origin.
+    vapid_subject: str | None = None
     code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     code_timeout_seconds: int = Field(default=60, ge=5, le=600)
     code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")

@@ -26,6 +26,7 @@ from vero.api import (
     knowledge,
     memory,
     models_api,
+    notifications,
     presets,
     settings_api,
     shares,
@@ -44,6 +45,7 @@ from vero.knowledge.uploads import UploadSessions
 from vero.mcp.manager import McpManager
 from vero.migrate import upgrade_to_head
 from vero.models import User
+from vero.notify.service import NotifyService
 from vero.providers.registry import ProviderRegistry, build_registry
 from vero.security.crypto import load_secret_box
 from vero.security.csrf import CSRFMiddleware
@@ -138,6 +140,7 @@ def create_app(
                 asyncio.create_task(app.state.tasks.loop()),
                 asyncio.create_task(app.state.watchers.loop()),
                 asyncio.create_task(app.state.sync.loop()),
+                asyncio.create_task(app.state.notify.loop()),
             ]
             if settings.enable_scheduler
             else []
@@ -184,6 +187,9 @@ def create_app(
     app.state.sync = SyncRunner(db, settings, app.state.knowledge, app.state.secret_box)
     app.state.telegram = TelegramService(db, settings, app.state.chat)
     app.state.voice = build_voice(settings)
+    app.state.notify = NotifyService(db, settings, telegram=app.state.telegram)
+    app.state.tasks.notifier = app.state.notify
+    app.state.watchers.notifier = app.state.notify
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -217,6 +223,7 @@ def create_app(
     app.include_router(telegram.router)
     app.include_router(artifacts.router)
     app.include_router(voice.router)
+    app.include_router(notifications.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

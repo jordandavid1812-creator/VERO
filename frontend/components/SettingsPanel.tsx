@@ -22,6 +22,7 @@ import { Preferences, Provenance, ShareLinks, Shortcuts, Workspace } from "./Pre
 import { usePrefs } from "@/lib/prefs";
 import { SyncSources } from "./SyncSettings";
 import { TelegramAccount } from "./TelegramSettings";
+import { NotificationSettingsForm } from "./Notifications";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -692,6 +693,9 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             <Section title="Connected accounts">
               <Accounts />
               <TelegramAccount isOwner={user.role === "owner"} />
+            </Section>
+            <Section title="Notifications">
+              <NotificationSettingsForm />
             </Section>
             <Section title="Notes and files">
               <SyncSources />

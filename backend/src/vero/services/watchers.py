@@ -20,7 +20,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from sqlalchemy import func, select, update
@@ -33,6 +33,10 @@ from vero.db import Database
 from vero.models import User, Watcher, WatchEvent, utcnow
 from vero.net.ssrf import BlockedURLError, FetchResult, SafeNetworkBackend, safe_fetch, validate_url
 from vero.services.audit import audit
+
+if TYPE_CHECKING:
+    from vero.notify.service import NotifyService
+
 
 log = logging.getLogger(__name__)
 
@@ -291,6 +295,7 @@ class WatchRunner:
         self.db = db
         self.settings = settings
         self.backend: SafeNetworkBackend | None = None  # tests route the "internet" here
+        self.notifier: NotifyService | None = None  # set by the app (notify/service.py)
         self.fetch: Fetcher = self._safe_fetch
         self._gate = asyncio.Semaphore(MAX_CONCURRENT)
         self._checking: set[str] = set()
@@ -390,6 +395,8 @@ class WatchRunner:
                 w.last_status, w.last_error, w.failures = "ok", None, 0
                 if outcome.event:
                     _record(db, w, *outcome.event)
+                    if self.notifier is not None:
+                        self.notifier.watcher_saw(db, w, outcome.event[0])
             else:
                 w.last_status, w.last_error = "error", (error or "")[:300]
                 w.failures += 1
@@ -401,6 +408,8 @@ class WatchRunner:
                         else f"{w.failures} checks failed in a row: {error}"
                     )
                     _record(db, w, "paused", _clip(f"Paused. {why}"))
+                    if self.notifier is not None:
+                        self.notifier.watcher_saw(db, w, "paused")
                     audit(db, w.user_id, "watcher.paused", watcher=w.id, reason=_clip(why, 200))
             w.next_check_at = now + timedelta(minutes=w.interval_minutes) if w.enabled else None
             db.commit()

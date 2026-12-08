@@ -770,6 +770,38 @@ shell tools. Vero disables all of that explicitly:
 - ✅ (M7) `settings.changed`, `settings.reset`, `settings.workspace_changed`,
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
+- ✅ (Proactive 7) **Notifications.**
+  - What is sent is written by Vero's templates: a task's name with "the result is ready" or
+    "N actions wait for your approval", a watcher's name with "the page changed", a reminder's
+    title. Never text from a web page, an email or the model, so outside content can't put a
+    message or a phishing link on the user's phone; details stay behind the login. Titles and
+    bodies are cut to one line of printable characters; links are Vero paths only (`/…`,
+    never `//host` or a URL), and the service worker opens same-origin pages only.
+  - Notifications go only to the user's own channels (their subscribed browsers, an email
+    address they confirmed, their paired Telegram account), so sending one is not an action
+    on anyone's behalf and needs no approval. Nothing here can send to anyone else.
+  - Web Push is implemented from the standards (RFC 8291 aes128gcm encryption, RFC 8292
+    VAPID): the push service sees only ciphertext. Subscriptions are accepted only for the
+    browsers' push services (Google, Mozilla, Apple, Microsoft hosts, https, port 443) and every
+    POST goes through the SSRF-safe transport, so a forged subscription can't make Vero call an
+    internal address. 404/410 deletes the subscription. The VAPID private key is created on
+    first use with mode 0600 in the data directory.
+  - Email: the address must be confirmed with a 6-digit code (stored as a SHA-256 hash, 15
+    minutes, 5 wrong tries, 5 codes an hour), so Vero can't be used to email strangers.
+    Header injection is refused by the address check.
+  - Quiet hours hold every channel (the bell still shows it at once) and release when they
+    end. Failing channels are retried up to 5 times; notifications are kept 30 days.
+  - CSP: `worker-src 'self'` allows only `/sw.js`, which has no fetch handler or cache.
+  - *Tests (`tests/test_notifications.py`, 34):* `test_encryption_round_trip` (decrypted with
+    the independent `http_ece` library), `test_vapid_header_verifies`,
+    `test_only_known_push_services` (12 URLs, including metadata and private addresses),
+    `test_push_is_sent_encrypted_and_signed`, `test_an_expired_subscription_is_removed`,
+    `test_quiet_hours_hold_channels_but_not_the_list`, `test_a_reminder_fires_once`,
+    `test_a_task_run_notifies_on_its_own_channels`, `test_a_page_cannot_write_the_notification`,
+    `test_templates_clean_their_inputs`, `test_each_person_sees_only_their_own`,
+    `test_email_needs_a_code`, `test_email_codes_are_limited`, `test_telegram_channel`,
+    `test_failing_channels_give_up_after_five_tries`. E2E (`e2e/notifications.spec.ts`).
+
 ## Known gaps (as of M7)
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
   converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude
@@ -791,6 +823,13 @@ shell tools. Vero disables all of that explicitly:
   under docker compose. Without gVisor, containers share the host kernel. On a Windows host a
   link left by the program may not be detected as a link; such files are skipped as unreadable.
   Only the packages in the image are available (no pip install: no network).
+- Notifications: Web Push was tested with a mocked push service and an independent
+  decryption library, not against live FCM/Mozilla/Apple endpoints (headless browsers can't
+  subscribe). A browser that rotates its subscription (`pushsubscriptionchange`) must be turned
+  on again in Settings. Email was tested with a fake sender, not a live SMTP server; it is sent
+  as plain text without DKIM (that is the SMTP server's job). Push messages pass through the
+  browser vendor's service (encrypted, but it sees timing and size). The bell refreshes every
+  minute and on focus, not live.
 - Telegram was tested against a fake Telegram API, not a live bot. Text messages only (no
   photos, voice or files). Replies arrive when the turn is finished, not streamed. Telegram
   holds the messages (it isn't end-to-end encrypted for bots), so don't use it for anything you

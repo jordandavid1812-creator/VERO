@@ -122,6 +122,7 @@ vero/
 | Voice | Push to talk (tap, or hold and release) or hands-free (speech detected automatically), on desktop and phone. A live transcript shows while you talk; replies are read aloud sentence by sentence as they arrive; tap Stop or just start talking to interrupt. Speech to text uses your own server's service (OpenAI-compatible: OpenAI, Groq, or local Whisper/Speaches); speech uses on-device voices or an OpenAI-compatible service (OpenAI, Kokoro, Piper). **Recordings are not kept** unless you turn that on | ✅ Interaction 1 |
 | Artifacts | Documents, tables (CSV export), charts, Mermaid diagrams and small HTML/JS apps open in a panel beside the chat. Edit them yourself or press "Ask Vero to change"; every change is a version you can compare (line diff) and restore. HTML and diagrams run only in a **sandboxed frame with no cookies, no access to Vero and no network** | ✅ Interaction 3 |
 | Code runner | Vero runs Python (pandas, numpy, matplotlib, openpyxl) on CSV, Excel and JSON files attached to the chat and shows the printed results and charts. Each run is a fresh container: **no network, read-only, only the chosen files, CPU/memory/time limits, unprivileged user**. It asks first, showing the code; you can trust one chat so it stops asking. Off by default | ✅ Interaction 4 |
+| Proactive | Notifications: a bell with everything (tasks that ran, watcher news, reminders that are due). Also sent to your browsers (Web Push, encrypted end to end), an email address you confirm with a code, or Telegram; each task and watcher picks its channels; quiet hours hold them until morning. The text is written by Vero's own templates, never by a web page or an email | ✅ Proactive 7 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration
@@ -180,6 +181,9 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_VOICE_TTS` | `browser` | Reading replies aloud: `browser` (on-device voices only), `openai` (any `/audio/speech`), or `off` |
 | `VERO_VOICE_TTS_URL` / `VERO_VOICE_TTS_MODEL` / `VERO_VOICE_TTS_VOICE` / `VERO_VOICE_TTS_API_KEY` | OpenAI / `tts-1` / `alloy` / – | e.g. Kokoro-FastAPI: `http://localhost:8880/v1`, `kokoro`, `af_bella` |
 | `VERO_VOICE_MAX_SECONDS` | `120` | Longest single recording |
+| `VERO_SMTP_HOST` / `VERO_SMTP_PORT` / `VERO_SMTP_SECURITY` | – / `587` / `starttls` | Email notifications: your SMTP server (`starttls`, `ssl` or `none`). Off unless the host and `VERO_SMTP_FROM` are set. Vero only ever emails an address its user confirmed with a code |
+| `VERO_SMTP_USERNAME` / `VERO_SMTP_PASSWORD` / `VERO_SMTP_FROM` | – | Login for that server, and the From address |
+| `VERO_VAPID_SUBJECT` | `VERO_PUBLIC_ORIGIN` | Contact for browser push services (`mailto:you@example.com` or an https URL). The VAPID key is made on first use in `data/vapid_private.pem` |
 | `VERO_ENABLE_ARTIFACTS` | `true` | Let Vero open documents, tables, charts, diagrams and HTML apps beside the chat |
 | `VERO_ENABLE_CODE_RUNNER` | `false` | The Python code runner. Needs Docker on the host and the runner image built once: `docker build -t vero-python-runner:1 backend/sandbox/python-runner` (it is never pulled from a registry). Not available inside docker compose by design |
 | `VERO_CODE_TIMEOUT_SECONDS` / `VERO_CODE_MEMORY` / `VERO_CODE_CPUS` | `60` / `1g` / `1` | Limits for each run; the container is removed when time runs out |
@@ -359,6 +363,15 @@ boxes the person ticks are asked for.
 
 In Telegram, `/new` starts a new chat and `/help` explains. Each Telegram chat is also a
 normal chat in the web app.
+
+### Notifications
+
+Each person sets them in **Settings → Notifications**: which channels (this browser, email,
+Telegram), quiet hours, and a test. **Turn on for this browser** asks the browser's permission
+and subscribes it; on a phone, add Vero to the home screen first (iOS needs that for push).
+Push works only over https (or on localhost). Email needs `VERO_SMTP_*`; the address is used
+only after the person types the 6-digit code sent to it. Telegram uses the paired account.
+A task or watcher can pick its own channel in its panel ("Notify: …").
 
 ### Notes and files
 

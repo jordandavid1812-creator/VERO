@@ -45,6 +45,7 @@ import TasksPanel from "./TasksPanel";
 import WatchersPanel from "./WatchersPanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
+import { NotificationsBell, refreshNotifications } from "./Notifications";
 import ShareDialog from "./ShareDialog";
 import { comboOf, DEFAULT_SHORTCUTS, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
@@ -520,6 +521,31 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setModel(detail.model);
     void loadMemories(); // suggestions may have arrived from another tab or device
   }
+
+  /** Opens what a notification points at: a chat, or the tasks or watchers panel. */
+  function openLink(link: string) {
+    const url = new URL(link, window.location.origin);
+    if (url.origin !== window.location.origin) return;
+    const chat = url.searchParams.get("chat");
+    const panel = url.searchParams.get("panel");
+    if (chat && /^[A-Za-z0-9_-]{1,64}$/.test(chat)) void openChat(chat).catch(() => setError("That chat isn't there any more."));
+    else if (panel === "tasks") setTasksOpen(true);
+    else if (panel === "watchers") setWatchersOpen(true);
+  }
+  // A clicked push notification opens /?chat=… or /?panel=….
+  const linkHandled = useRef(false);
+  useEffect(() => {
+    if (linkHandled.current) return;
+    linkHandled.current = true;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("chat") && !url.searchParams.has("panel")) return;
+    const link = `/?${url.searchParams}`;
+    for (const k of ["chat", "panel"]) url.searchParams.delete(k);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    openLink(link);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function newChat() {
     abortRef.current?.abort();
@@ -1281,7 +1307,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       {sidebarOpen && <div className="vero-backdrop fixed inset-0 z-20 md:hidden" onClick={() => setSidebarOpen(false)} />}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 border-b border-white/5 bg-[#060814]/40 px-3 py-2 backdrop-blur-xl">
+        <header className="relative z-20 flex items-center gap-2 border-b border-white/5 bg-[#060814]/40 px-3 py-2 backdrop-blur-xl">
           <button
             className="relative rounded-xl p-2 text-zinc-300 hover:bg-white/5 md:hidden"
             aria-label="Open chats"
@@ -1361,6 +1387,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               {summarising ? <span className="loader-ring" aria-hidden="true" /> : <IconLayers className="h-5 w-5" />}
             </button>
           )}
+          <NotificationsBell onOpen={openLink} />
           <select
             aria-label="Model"
             value={model}
@@ -1991,7 +2018,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             setWatchersOpen(false);
             void loadWatchNews();
           }}
-          onChanged={() => void loadWatchNews()}
+          onChanged={() => {
+            void loadWatchNews();
+            refreshNotifications();
+          }}
         />
       )}
       {tasksOpen && (
@@ -2001,7 +2031,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             void loadActions();
             void loadChats();
           }}
-          onChanged={() => void loadActions()}
+          onChanged={() => {
+            void loadActions();
+            refreshNotifications();
+          }}
           onOpenChat={(id) => void openChat(id)}
         />
       )}

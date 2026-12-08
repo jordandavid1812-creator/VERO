@@ -5,9 +5,10 @@
 // may only read; anything that writes, sends or deletes waits here for your approval.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type PendingAction, type Reviews, type ScheduledTask, type TaskRun } from "@/lib/api";
+import { api, notifyApi, type PendingAction, type Reviews, type ScheduledTask, type TaskRun } from "@/lib/api";
 import { errText } from "./KnowledgePanel";
 import { ActionPreview } from "./ToolSteps";
+import { ChannelPicker } from "./Notifications";
 
 type Props = { onClose: () => void; onChanged?: () => void; onOpenChat?: (id: string) => void };
 
@@ -167,6 +168,12 @@ function TaskCard({
             Edit
           </button>
         )}
+        <ChannelPicker
+          name={t.name}
+          channels={t.notify_channels}
+          disabled={busy}
+          onPick={(ch) => void act(() => notifyApi.setChannels("task", t.id, ch))}
+        />
         <button type="button" onClick={() => void showRuns()} aria-expanded={!!runs} className={chip}>
           {runs ? "Hide results" : "Past results"}
         </button>

@@ -290,3 +290,9 @@ async def safe_fetch(
                         truncated=truncated,
                     )
         raise BlockedURLError("Too many redirects")
+
+
+def safe_transport(backend: SafeNetworkBackend | None = None) -> httpx.AsyncBaseTransport:
+    """An httpx transport that only connects to public addresses (for POSTs to services
+    whose URL came from outside, such as Web Push endpoints)."""
+    return _SafeTransport(backend or SafeNetworkBackend())

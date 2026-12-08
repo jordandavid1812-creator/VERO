@@ -5,7 +5,8 @@
 // says can make Vero act. What they notice is listed here.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type WatchEvent, type WatchKind, type Watcher } from "@/lib/api";
+import { api, notifyApi, type WatchEvent, type WatchKind, type Watcher } from "@/lib/api";
+import { ChannelPicker } from "./Notifications";
 import { errText } from "./KnowledgePanel";
 
 type Props = { onClose: () => void; onChanged?: () => void };
@@ -97,6 +98,12 @@ function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: ()
             </option>
           ))}
         </select>
+        <ChannelPicker
+          name={w.name}
+          channels={w.notify_channels}
+          disabled={busy}
+          onPick={(ch) => void act(() => notifyApi.setChannels("watcher", w.id, ch))}
+        />
         <button
           type="button"
           disabled={busy}

@@ -78,6 +78,7 @@ class TaskOut(BaseModel):
     retries: int
     conversation_id: str | None
     last_run: RunOut | None = None
+    notify_channels: list[str] | None = None
 
 
 class ActionOut(BaseModel):
@@ -118,6 +119,7 @@ def _task(db: Session, t: ScheduledTask) -> TaskOut:
         retries=t.retries,
         conversation_id=t.conversation_id,
         last_run=_run(runs[0]) if runs else None,
+        notify_channels=t.notify_channels,
     )
 
 
