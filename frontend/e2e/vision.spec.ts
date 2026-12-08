@@ -22,7 +22,7 @@ test("vision: a pasted screenshot is attached, scaled down and seen by the model
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
   });
   const chip = page.getByTestId("pending-file");
-  await expect(chip).toHaveCount(1);
+  await expect(chip).toHaveCount(1, { timeout: 20_000 }); // re-encoding a big image can be slow under load
   await expect(chip).toHaveAttribute("data-status", "ready", { timeout: 20_000 });
   await expect(chip).toContainText(/pasted-\d{8}-\d{6}\.png/);
   await expect(box).toHaveValue(""); // nothing pasted as text

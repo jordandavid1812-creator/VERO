@@ -520,6 +520,27 @@ async function errorText(res: Response): Promise<string> {
   return `Request failed (${res.status})`;
 }
 
+export type ArtifactKind = "markdown" | "table" | "chart" | "mermaid" | "html";
+export type Artifact = {
+  id: string;
+  conversation_id: string;
+  kind: ArtifactKind;
+  title: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+};
+export type ArtifactVersionInfo = {
+  number: number;
+  title: string;
+  source: "vero" | "user" | "restore";
+  restored_from: number | null;
+  created_at: string;
+  size: number;
+};
+export type ArtifactDetail = Artifact & { content: string; versions: ArtifactVersionInfo[] };
+export type ArtifactVersion = ArtifactVersionInfo & { content: string };
+
 export const api = {
   status: () => request<AuthStatus>("GET", "/api/auth/status"),
   setup: (username: string, password: string, setup_token: string) =>
@@ -567,6 +588,18 @@ export const api = {
   patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id" | "mode" | "trust_code">>) =>
     request<Chat>("PATCH", `/api/chats/${id}`, body),
   deleteChat: (id: string) => request<void>("DELETE", `/api/chats/${id}`),
+  artifacts: (chatId: string) => request<Artifact[]>("GET", `/api/chats/${chatId}/artifacts`),
+  artifact: (id: string) => request<ArtifactDetail>("GET", `/api/artifacts/${id}`),
+  artifactVersion: (id: string, n: number) => request<ArtifactVersion>("GET", `/api/artifacts/${id}/versions/${n}`),
+  saveArtifact: (id: string, content: string, baseVersion: number, title?: string) =>
+    request<ArtifactDetail>("PUT", `/api/artifacts/${id}`, {
+      content,
+      base_version: baseVersion,
+      ...(title ? { title } : {}),
+    }),
+  restoreArtifact: (id: string, n: number) =>
+    request<ArtifactDetail>("POST", `/api/artifacts/${id}/restore`, { number: n }),
+  deleteArtifact: (id: string) => request<void>("DELETE", `/api/artifacts/${id}`),
   selectBranch: (id: string, messageId: number) =>
     request<ChatDetail>("POST", `/api/chats/${id}/branch`, { message_id: messageId }),
   forkChat: (id: string, messageId?: number) =>
@@ -808,6 +841,7 @@ export async function streamMessage(
   signal?: AbortSignal,
   attachments: string[] = [],
   target: TurnTarget = { kind: "continue" },
+  artifactId?: string,
 ): Promise<void> {
   const retry = target.kind === "retry";
   const url = retry ? `/api/chats/${chatId}/messages/${target.messageId}/retry` : `/api/chats/${chatId}/messages`;
@@ -818,6 +852,7 @@ export async function streamMessage(
         ...(model ? { model } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(target.kind === "edit" ? { parent_id: target.parentId } : {}),
+        ...(artifactId ? { artifact_id: artifactId } : {}),
       };
   const res = await fetch(url, {
     method: "POST",

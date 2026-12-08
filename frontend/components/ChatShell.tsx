@@ -16,6 +16,7 @@ import {
   streamMessage,
   fileUrl,
   uploadFile,
+  type Artifact,
   type Chat,
   type ChatDetail,
   type Doc,
@@ -46,6 +47,7 @@ import ShareDialog from "./ShareDialog";
 import { comboOf, DEFAULT_SHORTCUTS, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
+import ArtifactPanel, { ARTIFACT_REF } from "./ArtifactPanel";
 import Orb from "./Orb";
 import {
   IconArrowDown,
@@ -334,6 +336,26 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
+  // Artifacts of this chat; the one open in the side panel; the one the next message is about.
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [openArtifact, setOpenArtifact] = useState<string | null>(null);
+  const [artifactRefresh, setArtifactRefresh] = useState(0);
+  const [askArtifact, setAskArtifact] = useState<Artifact | null>(null);
+  const loadArtifacts = useCallback(async (cid: string | null) => {
+    if (!cid) return setArtifacts([]);
+    try {
+      const list = await api.artifacts(cid);
+      if (activeIdRef.current === cid) setArtifacts(list);
+    } catch {
+      /* the chat may be gone; the list just stays empty */
+    }
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setOpenArtifact(null);
+    setAskArtifact(null);
+    void loadArtifacts(activeId);
+  }, [activeId, loadArtifacts]);
   // After signing in to a connection, the server sends the browser back to /?connected=name.
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -650,9 +672,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
       target: { kind: "continue" },
       keep: messages,
+      artifactId: askArtifact?.id,
       onStarted: () => {
         setInput("");
         setPending([]);
+        setAskArtifact(null);
       },
     });
   }
@@ -740,6 +764,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     attachments: AttachmentRef[];
     target: TurnTarget;
     keep: Message[];
+    artifactId?: string;
     onStarted?: () => void;
   }) {
     if (sending) return;
@@ -816,6 +841,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           } else if (ev.event === "tool_start") {
             patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
           } else if (ev.event === "tool_end") {
+            const made = typeof ev.data.output === "string" && ev.data.status === "done" ? ARTIFACT_REF.exec(ev.data.output) : null;
+            if (made && chatId) {
+              setOpenArtifact(made[1]);
+              setArtifactRefresh((n) => n + 1);
+              void loadArtifacts(chatId);
+            }
             patchDraft((d) => ({
               ...d,
               tool_steps: (d.tool_steps ?? []).map((s) =>
@@ -832,6 +863,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         ctrl.signal,
         opts.attachments.map((a) => a.id),
         opts.target,
+        opts.artifactId,
       );
       await loadChats();
       if (isNew && !temporary) void pollTitle(chatId);
@@ -1216,7 +1248,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             {active?.title ?? "New chat"}
           </h2>
           <span
-            className="hidden items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1 text-xs text-emerald-300 lg:inline-flex"
+            className={`hidden items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1 text-xs text-emerald-300 ${openArtifact ? "2xl:inline-flex" : "lg:inline-flex"}`}
             title="Your chats, files and memories are stored on your own server. Messages are sent only to the model provider you pick."
           >
             <IconShield className="h-3.5 w-3.5" />
@@ -1240,6 +1272,21 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 </option>
               ))}
             </select>
+          )}
+          {artifacts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpenArtifact((o) => (o ? null : artifacts[artifacts.length - 1].id))}
+              aria-label={`Artifacts, ${artifacts.length}`}
+              aria-pressed={openArtifact !== null}
+              title="Show what Vero made in this chat"
+              className="relative rounded-xl p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white aria-pressed:text-violet-300"
+            >
+              <IconFile className="h-5 w-5" />
+              <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 rounded-full bg-violet-500 px-1 text-[10px] leading-4 text-white">
+                {artifacts.length}
+              </span>
+            </button>
           )}
           {active && !active.temporary && messages.length > 0 && prefs.get("sharing.links", "off") !== "off" && (
             <button
@@ -1436,6 +1483,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                     />
                     <div className="min-w-0 flex-1">
                       <ToolSteps steps={m.tool_steps ?? []} live={m.status === "streaming"} defaultOpen={stepsOpen} />
+                      <ArtifactLinks steps={m.tool_steps ?? []} artifacts={artifacts} onOpen={setOpenArtifact} />
                       {m.status === "streaming" &&
                         approvals.map((p) => (
                           <ApprovalCard
@@ -1606,6 +1654,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           onDrop={onDrop}
           className={`mx-auto w-full max-w-3xl px-3 pt-2 ${empty ? "pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}
         >
+          {askArtifact && (
+            <div className="mb-2 flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-100" data-testid="ask-artifact">
+              <IconFile className="h-3.5 w-3.5" />
+              <span className="flex-1 truncate">About: {askArtifact.title}</span>
+              <button type="button" aria-label="Remove the artifact from this message" onClick={() => setAskArtifact(null)} className="px-1 text-violet-200 hover:text-white">
+                ✕
+              </button>
+            </div>
+          )}
           {chats.find((c) => c.id === activeId)?.trust_code && (
             <div
               role="status"
@@ -1817,6 +1874,22 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           </div>
         )}
       </main>
+      {openArtifact && activeId && (
+        <ArtifactPanel
+          key={openArtifact}
+          artifacts={artifacts}
+          openId={openArtifact}
+          refresh={artifactRefresh}
+          onOpen={setOpenArtifact}
+          onClose={() => setOpenArtifact(null)}
+          onAsk={(a) => {
+            setAskArtifact(a);
+            if (window.matchMedia("(max-width: 1023px)").matches) setOpenArtifact(null);
+            composerRef.current?.focus();
+          }}
+          onChanged={() => void loadArtifacts(activeId)}
+        />
+      )}
 
       {presetsOpen && (
         <PresetsPanel
@@ -1921,6 +1994,31 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       {settingsOpen && (
         <SettingsPanel user={user} onClose={() => setSettingsOpen(false)} onAccountDeleted={onAccountDeleted} />
       )}
+    </div>
+  );
+}
+
+/** Under a reply: a button for each artifact Vero made or changed in it. */
+function ArtifactLinks({ steps, artifacts, onOpen }: { steps: { name: string; status: string; output?: string | null }[]; artifacts: Artifact[]; onOpen: (id: string) => void }) {
+  const ids = [
+    ...new Set(
+      steps
+        .filter((s) => s.status === "done" && (s.name === "artifact_create" || s.name === "artifact_update"))
+        .map((s) => (typeof s.output === "string" ? ARTIFACT_REF.exec(s.output)?.[1] : undefined))
+        .filter((x): x is string => !!x),
+    ),
+  ];
+  const shown = ids.map((id) => artifacts.find((a) => a.id === id)).filter((a): a is Artifact => !!a);
+  if (!shown.length) return null;
+  return (
+    <div className="mb-2 flex flex-wrap gap-2">
+      {shown.map((a) => (
+        <button key={a.id} type="button" onClick={() => onOpen(a.id)} className="vero-card flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-zinc-100" data-testid="artifact-link">
+          <IconFile className="h-4 w-4 text-violet-300" />
+          <span className="truncate">{a.title}</span>
+          <span className="text-xs text-zinc-500">Open</span>
+        </button>
+      ))}
     </div>
   );
 }

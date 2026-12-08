@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from tests.conftest import login, make_user, parse_sse
+from vero.agent.tools.artifacts import ARTIFACT_TOOL_NAMES
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
 from vero.config import Settings
 from vero.models import AuditLog, Memory
@@ -272,7 +273,8 @@ def test_memory_tools_follow_server_switch_and_presets(settings: Settings) -> No
     off = settings.model_copy(update={"enable_memory": False})
     assert not MEMORY_TOOL_NAMES & set(tools_for_chat(off, None))
     # A preset narrowing its tools still keeps memory (a per-user switch, not a tool pick).
-    assert set(tools_for_chat(settings, ["calculator"])) == {"calculator", *MEMORY_TOOL_NAMES}
+    chosen = set(tools_for_chat(settings, ["calculator"]))
+    assert chosen == {"calculator", *MEMORY_TOOL_NAMES, *ARTIFACT_TOOL_NAMES}
 
 
 async def test_forget_always_asks_even_in_trusted_mode(app: FastAPI) -> None:

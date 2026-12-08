@@ -17,6 +17,7 @@ from vero.agent.hook_config import build_hooks
 from vero.api import (
     account,
     admin,
+    artifacts,
     auth,
     chats,
     extensions,
@@ -211,6 +212,7 @@ def create_app(
     app.include_router(integrations.router)
     app.include_router(sync.router)
     app.include_router(telegram.router)
+    app.include_router(artifacts.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

@@ -107,6 +107,8 @@ class Settings(BaseSettings):
     # on the host and the runner image (backend/sandbox/python-runner). code_runtime: an
     # optional stronger container runtime, e.g. "runsc" (gVisor).
     enable_code_runner: bool = False
+    # Artifacts: documents, tables, charts, diagrams and HTML apps beside the chat.
+    enable_artifacts: bool = True
     code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     code_timeout_seconds: int = Field(default=60, ge=5, le=600)
     code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")

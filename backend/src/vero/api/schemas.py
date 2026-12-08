@@ -272,6 +272,8 @@ class SendIn(In):
     # Start a new version: the reply this message follows (null: the very start).
     # Leave it out to continue the branch being shown.
     parent_id: int | None = Field(default=None, ge=1)
+    # The artifact the user has open and is asking about (its id is passed to the model).
+    artifact_id: ObjId | None = None
 
 
 class RetryIn(In):

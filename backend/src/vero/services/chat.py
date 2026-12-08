@@ -51,6 +51,7 @@ from vero.providers.base import (
 )
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 from vero.security.redact import redact
+from vero.services import artifacts as artifacts_svc
 from vero.services import selfcheck
 from vero.services.branches import newest_leaf, path_to
 from vero.services.compaction import (
@@ -232,6 +233,7 @@ class ChatService:
         retry_of: int | None = None,
         unattended: Unattended | None = None,
         only_tools: list[str] | None = None,
+        artifact_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield SSE-ready events: start, [compacting, compacted], delta*, then done or error.
 
@@ -267,6 +269,7 @@ class ChatService:
             connection_prompt=connection_prompt,
             unattended=unattended,
             only_tools=only_tools,
+            artifact_id=artifact_id,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
@@ -319,6 +322,7 @@ class ChatService:
         connection_prompt: str | None = None,
         unattended: Unattended | None = None,
         only_tools: list[str] | None = None,
+        artifact_id: str | None = None,
     ) -> dict[str, Any]:
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
@@ -440,6 +444,8 @@ class ChatService:
             )
             if runtime is not None and docs:
                 runtime.tainted = True  # attached files are outside content
+            if artifact_id and runtime is not None and "artifact_update" in runtime.tools:
+                model_text += artifacts_svc.turn_note(db, user_id, conv.id, artifact_id)
 
             summary, upto_id = summary_info(conv, {m.id for m in base})
             shown = _turns(base, upto_id)

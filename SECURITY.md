@@ -552,6 +552,39 @@ shell tools. Vero disables all of that explicitly:
     `test_bad_files_are_refused`, `test_images_are_private_and_stored_under_random_names`,
     `test_pdfs_go_to_the_model_as_documents`, `test_claude_receives_document_and_image_blocks`.
 
+- ✅ (Interaction 3) **Artifacts (documents, tables, charts, diagrams, HTML apps).**
+  - Markdown, tables (CSV) and charts (a strict JSON shape, unknown fields refused) are
+    drawn by the app itself: Markdown without images or raw HTML, charts as SVG from numbers.
+    Nothing from an artifact runs in Vero's page.
+  - HTML apps and Mermaid diagrams run only in `<iframe sandbox="allow-scripts">` loading
+    `/api/artifact-frame`, whose response also says `Content-Security-Policy: sandbox
+    allow-scripts; default-src 'none'; connect-src 'none'; img-src data: blob:; form-action
+    'none'; frame-ancestors 'self' …`. The frame has an opaque origin: no cookies, no
+    storage, no access to the parent page or the API, no fetch/XHR/WebSocket, no images from
+    the web, no forms, popups, downloads or top-level navigation. The app's own CSP
+    (`default-src 'self'`) also limits where the frame may navigate itself, and a
+    navigation inside the frame carries no session cookie (SameSite=Lax).
+  - The content is sent to the frame with postMessage after it says it is ready; the app
+    accepts only that one message, from that frame, from origin `null`. The frame's loader
+    accepts content only from its parent, once. The artifact is never in a URL.
+  - Mermaid (12.x, pinned, `securityLevel: "strict"`) is served from Vero's own origin and
+    executed inside the frame, so a Mermaid XSS bug can't reach the app (Mermaid has had
+    several). The app's CSP (`'strict-dynamic'` with a nonce) would not run that file in
+    the page anyway.
+  - Artifact tools are "safe": they only change this chat's panel (like a reply) and are
+    limited to the current chat. Every change is a version (Vero, you, or a restore);
+    editing on top of an outdated version is refused (409) rather than undoing Vero's
+    change. At most 50 artifacts per chat, 200,000 characters each, 100 versions kept (the
+    first is always kept). Deleted with the chat.
+  - *Tests (`tests/test_artifacts.py`):* `test_vero_creates_and_updates_without_asking`,
+    `test_tools_only_reach_this_chats_artifacts`, `test_chart_content_is_checked`,
+    `test_versions_conflicts_and_restore`, `test_old_versions_are_pruned_but_the_first_is_kept`,
+    `test_artifacts_are_private`, `test_the_open_artifact_is_named_to_the_model`,
+    `test_deleting_a_chat_deletes_its_artifacts`, `test_frame_is_sandboxed_by_its_headers`.
+    E2E (`e2e/artifacts.spec.ts`), in a real browser: an HTML app's attempts at
+    `document.cookie`, `localStorage`, `parent.document` and `fetch` are all blocked;
+    Mermaid draws; CSV, chart, edit, diff, restore and "Ask Vero to change".
+
 - ✅ (Interaction 4) **Code runner (`python_run`).** Off by default (`VERO_ENABLE_CODE_RUNNER`).
   - Never in the API process: each run is a new `docker run --rm` container with
     `--network none`, `--read-only` root, `--cap-drop ALL`, `no-new-privileges`, uid 65534,
@@ -715,6 +748,12 @@ shell tools. Vero disables all of that explicitly:
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
   converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude
   rasterizes PDF pages itself; non-Claude models get the PDF's text only.
+- Artifacts: the frame is served from Vero's own host with an opaque (sandboxed) origin,
+  not a separate domain; a separate artifacts domain would add a second, browser-enforced
+  boundary. CSP can't stop WebRTC, so an HTML app could in theory send data through a STUN
+  request; it only holds what is already in the artifact (written by Vero or you), and
+  outside content can't trigger tools through it. DNS prefetch hints are not covered by CSP
+  in every browser. Shared chat links don't include artifacts yet.
 - Code runner: disk use inside a run is bounded only by the per-file limit, the 60 s timeout
   and the host's free space (Docker has no portable per-container disk quota). It needs the
   Docker socket on the host, which is root-equivalent for the API process; it is not offered

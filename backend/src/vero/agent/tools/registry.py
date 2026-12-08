@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from vero.agent.tools.artifacts import ARTIFACT_TOOL_NAMES, ARTIFACT_TOOLS
 from vero.agent.tools.base import ToolSpec
 from vero.agent.tools.calculator import CALCULATOR
 from vero.agent.tools.code import PYTHON_RUN
@@ -19,7 +20,7 @@ from vero.config import Settings
 
 ALL_TOOLS: list[ToolSpec] = [
     CALCULATOR, *NOTE_TOOLS, *TODO_TOOLS, KNOWLEDGE_SEARCH, *MEMORY_TOOLS, *GRAPH_TOOLS, WEB_SEARCH,
-    WEB_FETCH, *FILE_TOOLS, SHELL_RUN, SKILL_USE,
+    WEB_FETCH, *FILE_TOOLS, SHELL_RUN, SKILL_USE, *ARTIFACT_TOOLS,
 ]  # fmt: skip
 # Memory and the knowledge graph are switched together (the person's Memory setting,
 # temporary chats).
@@ -32,6 +33,8 @@ def operator_tools(settings: Settings) -> dict[str, ToolSpec]:
     if settings.enable_memory:
         tools.extend(MEMORY_TOOLS)
         tools.extend(GRAPH_TOOLS)
+    if settings.enable_artifacts:
+        tools.extend(ARTIFACT_TOOLS)
     if search_backend(settings) is not None:
         tools.append(WEB_SEARCH)
     if settings.enable_file_tools:
@@ -56,5 +59,8 @@ def tools_for_chat(
         return offered
     chosen = {n: offered[n] for n in wanted if n in offered}
     # Memory is a per-user switch, not a per-preset tool: keep it whenever it is on.
-    chosen.update({n: t for n, t in offered.items() if n in MEMORY_TOOL_NAMES})
+    # Same for artifacts: they are how longer answers are shown, not a capability.
+    chosen.update(
+        {n: t for n, t in offered.items() if n in MEMORY_TOOL_NAMES | ARTIFACT_TOOL_NAMES}
+    )
     return chosen

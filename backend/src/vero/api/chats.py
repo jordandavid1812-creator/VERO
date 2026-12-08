@@ -235,7 +235,14 @@ async def send_message(
         raise HTTPException(413, f"Message too long (max {settings.max_message_chars} chars)")
     parent = body.parent_id if "parent_id" in body.model_fields_set else CURRENT_BRANCH
     return await _turn_response(
-        request, user, cid, body.content, body.model, body.attachments, parent_id=parent
+        request,
+        user,
+        cid,
+        body.content,
+        body.model,
+        body.attachments,
+        parent_id=parent,
+        artifact_id=body.artifact_id,
     )
 
 
@@ -257,10 +264,18 @@ async def _turn_response(
     *,
     parent_id: int | None = CURRENT_BRANCH,
     retry_of: int | None = None,
+    artifact_id: str | None = None,
 ) -> StreamingResponse:
     try:
         events = await request.app.state.chat.run_turn(
-            user.id, cid, content, model, attachments, parent_id=parent_id, retry_of=retry_of
+            user.id,
+            cid,
+            content,
+            model,
+            attachments,
+            parent_id=parent_id,
+            retry_of=retry_of,
+            artifact_id=artifact_id,
         )
     except (AttachmentError, BranchError, HookBlocked, PromptError) as exc:
         raise HTTPException(400, str(exc)) from None

@@ -3,12 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/vendor.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/vendor.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
+    "mermaid": "12.4.1",
     "next": "16.5.0",
     "qrcode": "^1.5.4",
     "react": "19.3.1",

@@ -33,6 +33,10 @@ const LABELS: Record<string, string> = {
   memory_search: "Searched memories",
   memory_forget: "Forget a memory",
   Agent: "Asked a helper",
+  artifact_create: "Made an artifact",
+  artifact_update: "Updated an artifact",
+  artifact_read: "Read an artifact",
+  artifact_list: "Listed artifacts",
 };
 
 /** One short line that says what the step was about (query, URL, title, path...). */
