@@ -605,7 +605,7 @@ class McpManager:
                 scope=st.cfg.scope,
                 application_type="native" if local else "web",
             ),
-            storage=oauth.DbTokenStorage(self.db, self.box, st.name),
+            storage=oauth.DbTokenStorage(self.db, self.box, st.name, self.settings),
             redirect_handler=redirect,
             callback_handler=callback,
         )

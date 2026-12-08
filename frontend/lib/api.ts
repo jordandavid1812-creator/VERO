@@ -956,7 +956,21 @@ export type ToolPolicyRow = {
   protected: boolean; // send / delete / pay / book: always asks
   effect: "ask" | "deny" | "allow" | null;
 };
+export type ConnectionRow = {
+  kind: "google" | "notion" | "telegram" | "mcp";
+  id: string;
+  name: string;
+  scopes: string[];
+  created_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  status: "active" | "expired" | "revoked";
+  owner_only: boolean;
+};
 export const securityApi = {
+  connections: () => request<ConnectionRow[]>("GET", "/api/security/connections"),
+  revoke: (kind: string, id: string) =>
+    request<void>("DELETE", `/api/security/connections/${kind}/${encodeURIComponent(id)}`),
   toolPolicy: () => request<ToolPolicyRow[]>("GET", "/api/security/tool-policy"),
   setToolPolicy: (tool: string, effect: "ask" | "deny" | "allow" | "default") =>
     request<ToolPolicyRow>("PUT", `/api/security/tool-policy/${encodeURIComponent(tool)}`, { effect }),

@@ -49,3 +49,12 @@ test("approval policy: protected actions are listed, the owner blocks a tool for
   await expect(reply).toHaveAttribute("data-status", "complete");
   await expect(reply).toContainText("tool policy");
 });
+
+test("connections: every stored credential is listed in one place", async ({ page }) => {
+  await signIn(page, "owner");
+  const settings = await openSettings(page);
+  const list = settings.getByTestId("connections-list");
+  await expect(list).toContainText("Access expires and must be connected again");
+  // The e2e server holds no service credentials (nothing that would call out).
+  await expect(list).toContainText("Nothing is connected.");
+});

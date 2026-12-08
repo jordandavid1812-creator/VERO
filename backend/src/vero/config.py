@@ -210,6 +210,9 @@ class Settings(BaseSettings):
     # Google sign-in for Gmail and Calendar (your own OAuth client; off when unset).
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
+    # How long a connection's credential (Google, Notion, Telegram, MCP sign-ins) works
+    # before the person must connect again. 0: no expiry.
+    connection_max_days: int = Field(default=180, ge=0, le=3650)
     # Telegram bot (chat with Vero from Telegram). Off unless both are set; the secret
     # (32+ letters, digits, _ or -) is what Telegram sends back on every webhook call.
     telegram_bot_token: SecretStr | None = None

@@ -461,6 +461,9 @@ class ConnectedAccount(Base):
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
     tokens: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted JSON
+    # When the credential was last used, and when it stops working (services/connectors.py).
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -495,6 +498,9 @@ class TelegramLink(Base):
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
+    # When the credential was last used, and when it stops working (services/connectors.py).
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -521,6 +527,9 @@ class SyncSource(Base):
     vault: Mapped[str | None] = mapped_column(String(80), nullable=True)
     folder: Mapped[str] = mapped_column(String(500), default="")
     secret: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted (Notion token)
+    # When the credential was last used, and when it stops working (services/connectors.py).
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     knowledge_base_id: Mapped[str | None] = mapped_column(
         ForeignKey("knowledge_bases.id", ondelete="SET NULL"), nullable=True
     )
@@ -716,6 +725,9 @@ class McpCredential(Base):
     signed_in_by: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # When the credential was last used, and when it stops working (services/connectors.py).
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )

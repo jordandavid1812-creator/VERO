@@ -32,6 +32,7 @@ from vero.integrations.sync import (
 from vero.knowledge.service import KnowledgeService, UploadRejected
 from vero.models import Document, KnowledgeBase, SyncItem, SyncSource, User, utcnow
 from vero.security.crypto import DecryptionError, SecretBox
+from vero.services import connectors
 from vero.services.audit import audit
 
 log = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ def create_source(
         vault=vault,
         folder=folder,
         secret=secret,
+        expires_at=connectors.new_expiry(settings) if secret else None,
         knowledge_base_id=kb.id,
         interval_minutes=data.get("interval_minutes", 60),
         next_sync_at=datetime.now(UTC),
@@ -184,6 +186,16 @@ class SyncRunner:
                 raise SyncError("This vault is no longer set up on the server.")
             return ObsidianSource(Path(root), src.folder)
         if src.kind == "notion":
+            if not src.secret:
+                raise SyncError("The Notion token was revoked. Add the source again.")
+            with self.db.session() as s:
+                row = s.get(SyncSource, src.id)
+                if row is not None:
+                    try:
+                        connectors.check(row, self.settings, "Notion")
+                    except connectors.ConnectionExpiredError as exc:
+                        raise SyncError(str(exc)) from None
+                    s.commit()
             try:
                 token = self.box.decrypt(src.secret or "")
             except DecryptionError:

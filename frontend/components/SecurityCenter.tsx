@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, securityApi, type ToolPolicyRow } from "@/lib/api";
+import { ApiError, securityApi, type ConnectionRow, type ToolPolicyRow } from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
@@ -100,6 +100,105 @@ export function ToolPolicy({ isOwner }: { isOwner: boolean }) {
             ))}
           </ul>
         </details>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-red-400">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function when(iso: string | null, empty: string): string {
+  if (!iso) return empty;
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Every stored credential: what it may do, when it was last used, when it expires. */
+export function ConnectionsList() {
+  const [rows, setRows] = useState<ConnectionRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const load = useCallback(async () => setRows(await securityApi.connections()), []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load().catch((e) => setError(errText(e)));
+  }, [load]);
+
+  async function revoke(r: ConnectionRow) {
+    setError(null);
+    try {
+      await securityApi.revoke(r.kind, r.id);
+      setConfirm(null);
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  if (!rows) return error ? <p className="text-sm text-red-400">{error}</p> : null;
+  return (
+    <div className="space-y-2" data-testid="connections-list">
+      <p className="text-xs text-zinc-500">
+        Each service has its own access, limited to what it needs. Access expires and must be connected again;
+        revoking stops it at once.
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-zinc-500">Nothing is connected.</p>
+      ) : (
+        <ul aria-label="Connections" className="space-y-2">
+          {rows.map((r) => {
+            const key = `${r.kind}:${r.id}`;
+            return (
+              <li key={key} className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                      r.status === "active" ? "bg-emerald-400/15 text-emerald-200" : "bg-red-400/15 text-red-200"
+                    }`}
+                  >
+                    {r.status === "active" ? "Active" : r.status === "expired" ? "Expired" : "Revoked"}
+                  </span>
+                </div>
+                <ul className="mt-1 list-disc pl-4 text-xs text-zinc-400">
+                  {r.scopes.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Last used: {when(r.last_used_at, "never")} · Expires: {when(r.expires_at, "never")}
+                  {r.owner_only ? " · for everyone on this server" : ""}
+                </p>
+                {r.status !== "revoked" &&
+                  (confirm === key ? (
+                    <div className="mt-2 flex items-center gap-2 text-xs">
+                      <span className="text-zinc-300">Revoke access now?</span>
+                      <button
+                        className="rounded-lg bg-red-600 px-2.5 py-1 font-medium text-white"
+                        onClick={() => void revoke(r)}
+                      >
+                        Revoke
+                      </button>
+                      <button className="text-zinc-400 hover:underline" onClick={() => setConfirm(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      className="mt-2 text-xs text-red-300 hover:underline"
+                      aria-label={`Revoke ${r.name}`}
+                      onClick={() => setConfirm(key)}
+                    >
+                      Revoke…
+                    </button>
+                  ))}
+              </li>
+            );
+          })}
+        </ul>
       )}
       {error && (
         <p role="alert" className="text-sm text-red-400">

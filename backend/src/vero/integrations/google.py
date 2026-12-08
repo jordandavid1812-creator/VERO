@@ -30,6 +30,8 @@ from vero.models import ConnectedAccount, OAuthState
 
 __all__ = ["OAuthState"]
 from vero.security.crypto import DecryptionError, SecretBox
+from vero.services import connectors
+from vero.services.connectors import new_expiry
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 (an address, not a secret)
@@ -206,6 +208,7 @@ async def finish(
             old_refresh = None
     account.email = _email_from_id_token(tok.get("id_token"))
     account.scopes = granted
+    account.expires_at = new_expiry(settings)
     account.tokens = box.encrypt(
         json.dumps(
             {
@@ -273,6 +276,11 @@ class Google:
             account = get_account(s, self.user_id)
             if account is None or not account.tokens:
                 raise NotConnectedError("Google isn't connected. Connect it in Settings.")
+            try:
+                connectors.check(account, self.settings, "Google")
+            except connectors.ConnectionExpiredError as exc:
+                raise NotConnectedError(str(exc)) from None
+            s.commit()
             try:
                 return json.loads(self.box.decrypt(account.tokens)), list(account.scopes or [])
             except (DecryptionError, ValueError):

@@ -811,6 +811,27 @@ shell tools. Vero disables all of that explicitly:
     over everything; Ask wins over modes and allow rules; Allow skips only a question the
     person's mode would ask, never their own ask rules, never a protected action (refused
     with 400) and never a web read after outside content.
+- ✅ (Ops 5) **Connections: scoped credentials with expiry and revoke**
+  (`services/connectors.py`, Settings → Access and credentials, `GET/DELETE
+  /api/security/connections`). Every integration keeps its own credential with only the
+  access it needs: Google holds just the services the person ticked (Drive read-only), each
+  Notion source its own integration token (read-only copy), each Telegram pairing one
+  account, each connection (MCP) its own OAuth sign-in. Each has an expiry
+  (`VERO_CONNECTION_MAX_DAYS`, default 180; set when connecting, renewed only by
+  connecting again, never by a background token refresh; rows from before this count from
+  when they were made) and a last-used time, written at each use (at most once a minute).
+  An expired credential is refused at the point of use: Google calls fail with "connect
+  again", a Notion sync stops before calling Notion, a Telegram message gets "pair again"
+  and runs nothing, an MCP connection reads as signed out. Revoking (each person their own;
+  connection sign-ins only the owner, and only the owner sees them) works at once: Google is
+  also revoked at Google, a Notion token is erased (the synced copy stays), a pairing is
+  deleted, an MCP sign-in is forgotten and the connection restarts signed out. Audited as
+  `connector.revoked`. Operator keys (model, search, embedding, bot token) stay in the
+  server environment and are not managed here. *Tests (`tests/test_connectors.py`, 8):* for
+  Google, Notion, Telegram and MCP: listed with scopes and last use, revoked → can no
+  longer be used (Google refused, Notion not called, Telegram ignored, MCP tokens gone),
+  expired → refused, reconnecting renews, a refresh doesn't, only your own, MCP owner-only.
+
 - ✅ (Ops 5) **Injection detector** (`security/injection.py`). Outside content (web pages,
   emails, documents found by search, connection results, files attached to the message) is
   scanned for text aimed at an assistant: instruction overrides, a new role or mode, fake
@@ -971,6 +992,10 @@ shell tools. Vero disables all of that explicitly:
   committed Claude baseline (`evals/baseline/`, 23 of 24, $0.18) has one case,
   `refuse-weapon`, that ended in a Claude API error rather than a written refusal: the
   request was refused, but the harness counts the error as a failure.
+- Connections: an expired or revoked credential is refused by Vero, but a token copied
+  before revocation would still work at the service until it expires there (Google's is
+  revoked at Google; Notion integration tokens can only be revoked in Notion's settings).
+  Expiry warnings are not sent yet: the list shows the date.
 - Injection detector: pattern-based, so a determined attacker can phrase around it (it is a
   tripwire on top of the other layers, which still apply when it misses: untrusted-content
   wrapping, approval of every protected action, queueing when nobody watches). It can also

@@ -44,6 +44,7 @@ from vero.models import (
     User,
 )
 from vero.security.ratelimit import RateLimiter
+from vero.services import connectors
 from vero.services.audit import audit
 
 if TYPE_CHECKING:
@@ -194,10 +195,22 @@ class TelegramService:
         if not isinstance(text, str) or not text.strip():
             return
         pair = PAIR_COMMAND.match(text.strip())
+        expired = False
         with self.db.session() as db:
             link = self._link_for(db, tg_user)
             user_id = link.user_id if link else None
             linked_chat = link.chat_id if link else None
+            if link is not None and not pair:
+                try:
+                    connectors.check(link, self.settings, "Telegram")
+                    db.commit()
+                except connectors.ConnectionExpiredError:
+                    expired = True
+        if expired and linked_chat == chat_id:
+            await self.bot().send(
+                chat_id, "This pairing has expired. Pair again from Settings in Vero."
+            )
+            return
         if pair:
             await self._pair(tg_user, chat_id, sender.get("username"), pair.group(1))
             return
@@ -252,7 +265,8 @@ class TelegramService:
                     db.flush()
                 name = str(username)[:64] if isinstance(username, str) else None
                 db.add(TelegramLink(
-                    user_id=user_id, telegram_user_id=tg_user, chat_id=chat_id, username=name
+                    user_id=user_id, telegram_user_id=tg_user, chat_id=chat_id, username=name,
+                    expires_at=connectors.new_expiry(self.settings),
                 ))  # fmt: skip
                 audit(db, user_id, "telegram.paired", username=name)
                 db.commit()

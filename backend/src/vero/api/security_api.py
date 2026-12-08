@@ -1,4 +1,4 @@
-"""Security settings: the approval policy for tools.
+"""Security settings: the approval policy for tools, and connections.
 
 Everyone signed in can read the policy (the Tools settings show which tools always ask).
 Only the owner can change it, and never so that sending, deleting, paying or booking runs
@@ -7,6 +7,10 @@ without a click (agent/policy.py). Every change is in the audit log.
 
 from __future__ import annotations
 
+import asyncio
+import json
+from dataclasses import asdict
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -29,7 +33,18 @@ from vero.agent.tools.registry import ALL_TOOLS, operator_tools
 from vero.api.deps import current_user, get_db
 from vero.api.extensions import require_owner
 from vero.api.schemas import In
-from vero.models import ToolPolicy, User
+from vero.integrations import google
+from vero.mcp import oauth
+from vero.models import (
+    ConnectedAccount,
+    McpCredential,
+    SyncSource,
+    TelegramLink,
+    ToolPolicy,
+    User,
+)
+from vero.security.crypto import DecryptionError
+from vero.services import connectors
 from vero.services.audit import audit
 
 router = APIRouter(prefix="/api/security", tags=["security"])
@@ -117,3 +132,89 @@ def set_tool_policy(
         protected=policy.is_protected(spec),
         effect=effect,
     )
+
+
+# -- connections -------------------------------------------------------------------------
+class ConnectionOut(BaseModel):
+    kind: str
+    id: str
+    name: str
+    scopes: list[str]
+    created_at: datetime | None
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    status: str
+    owner_only: bool
+
+
+def _mcp_scopes(request: Request, db: Session) -> dict[str, str]:
+    box = request.app.state.secret_box
+    out: dict[str, str] = {}
+    for cred in db.scalars(select(McpCredential)):
+        try:
+            data = json.loads(box.decrypt(cred.tokens or ""))
+        except (DecryptionError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("scope"), str):
+            out[cred.server] = data["scope"]
+    return out
+
+
+@router.get("/connections", response_model=list[ConnectionOut])
+def list_connections(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> list[ConnectionOut]:
+    owner = user.role == "owner"
+    rows = connectors.list_for(
+        db,
+        request.app.state.settings,
+        user.id,
+        owner=owner,
+        mcp_scopes=_mcp_scopes(request, db) if owner else {},
+    )
+    return [ConnectionOut(**asdict(r)) for r in rows]
+
+
+@router.delete("/connections/{kind}/{cid}", status_code=204)
+async def revoke_connection(
+    request: Request,
+    kind: Literal["google", "notion", "telegram", "mcp"],
+    cid: str = Path(pattern=r"^[A-Za-z0-9_.-]{1,64}$"),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    """Stop a credential working now. Only your own; connection sign-ins: the owner."""
+    detail: dict[str, object] = {"kind": kind, "connection": cid}
+    if kind == "google":
+        acc = db.get(ConnectedAccount, cid)
+        if acc is None or acc.user_id != user.id:
+            raise HTTPException(404, "No such connection")
+        detail["revoked_at_google"] = await google.disconnect(
+            db,
+            request.app.state.secret_box,
+            user.id,
+            transport=getattr(request.app.state, "google_transport", None),
+        )
+    elif kind == "notion":
+        src = db.get(SyncSource, cid)
+        if src is None or src.user_id != user.id or src.kind != "notion":
+            raise HTTPException(404, "No such connection")
+        # The token is gone; the read-only copy stays in its knowledge base.
+        src.secret, src.enabled, src.next_sync_at = None, False, None
+        src.last_status, src.last_error = "error", "The Notion token was revoked."
+    elif kind == "telegram":
+        link = db.get(TelegramLink, cid)
+        if link is None or link.user_id != user.id:
+            raise HTTPException(404, "No such connection")
+        db.delete(link)
+    else:
+        if user.role != "owner":
+            raise HTTPException(403, "Only the owner can manage connections")
+        if db.get(McpCredential, cid) is None:
+            raise HTTPException(404, "No such connection")
+        db.commit()
+        if not await request.app.state.mcp.sign_out(user.id, cid):
+            # Not (or no longer) a configured connection: just forget its tokens.
+            await asyncio.to_thread(oauth.forget, request.app.state.db, cid)
+    audit(db, user.id, "connector.revoked", **detail)
+    db.commit()
