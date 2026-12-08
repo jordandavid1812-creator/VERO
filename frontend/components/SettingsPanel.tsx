@@ -8,6 +8,7 @@ import {
   downloadExport,
   type Account,
   type AdminUser,
+  type GoogleService,
   type Integrations,
   type Invite,
   type PermissionMode,
@@ -19,6 +20,7 @@ import { toolLabel } from "./ToolSteps";
 import { Connections, Hooks } from "./ConnectionsSettings";
 import { Preferences, Provenance, ShareLinks, Shortcuts, Workspace } from "./PreferencesSettings";
 import { usePrefs } from "@/lib/prefs";
+import { SyncSources } from "./SyncSettings";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -30,10 +32,13 @@ const danger = "rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
 
+const SERVICE_LABEL: Record<string, string> = { email: "Gmail", calendar: "Calendar", drive: "Drive (read-only)" };
+
 function Accounts() {
   const [info, setInfo] = useState<Integrations | null>(null);
   const [email, setEmail] = useState(true);
   const [calendar, setCalendar] = useState(true);
+  const [drive, setDrive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
@@ -52,7 +57,11 @@ function Accounts() {
     setBusy(true);
     setError(null);
     try {
-      const services = [...(email ? ["email" as const] : []), ...(calendar ? ["calendar" as const] : [])];
+      const services: GoogleService[] = [
+        ...(email ? (["email"] as const) : []),
+        ...(calendar ? (["calendar"] as const) : []),
+        ...(drive ? (["drive"] as const) : []),
+      ];
       const { url } = await api.startGoogle(services);
       window.location.assign(url);
     } catch (e) {
@@ -87,7 +96,7 @@ function Accounts() {
         <>
           <p>
             Google connected{g.email ? <> as <strong>{g.email}</strong></> : null}:{" "}
-            {g.services.map((s) => (s === "email" ? "Gmail" : "Calendar")).join(" and ")}.
+            {g.services.map((s) => SERVICE_LABEL[s] ?? s).join(", ")}.
           </p>
           <p className="text-xs text-zinc-500">
             Vero can search and read these. Sending an email or creating an event always asks you first, showing exactly
@@ -110,8 +119,11 @@ function Accounts() {
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> Calendar
             </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={drive} onChange={(e) => setDrive(e.target.checked)} /> Drive (read-only)
+            </label>
           </div>
-          <button type="button" disabled={busy || (!email && !calendar)} onClick={() => void connect()} className={primary}>
+          <button type="button" disabled={busy || (!email && !calendar && !drive)} onClick={() => void connect()} className={primary}>
             Connect Google
           </button>
         </>
@@ -678,6 +690,9 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             </Section>
             <Section title="Connected accounts">
               <Accounts />
+            </Section>
+            <Section title="Notes and files">
+              <SyncSources />
             </Section>
             <Section title="Tools and permissions">
               <ToolsAndPermissions />

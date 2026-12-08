@@ -44,7 +44,7 @@ def integrations(
 
 
 class StartIn(BaseModel):
-    services: list[Literal["email", "calendar"]] = Field(min_length=1, max_length=2)
+    services: list[Literal["email", "calendar", "drive"]] = Field(min_length=1, max_length=3)
 
 
 @router.post("/google/start")

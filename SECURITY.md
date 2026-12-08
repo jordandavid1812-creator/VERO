@@ -517,6 +517,24 @@ shell tools. Vero disables all of that explicitly:
     `test_calendar_create_and_draft`, `test_expired_access_token_is_refreshed_on_the_server`,
     `test_injected_email_causes_no_action`.
 
+- ✅ (Proactive 5) **Notes and files sync (Obsidian, Notion, Google Drive).**
+  - Read-only: Vero only lists and downloads; no call that changes the source exists in the
+    code (Notion: `search` and `blocks/children` reads; Drive: the `drive.readonly` scope).
+  - Obsidian: only vaults the operator lists, only for the owner (other users don't see them).
+    Folders are resolved and must stay inside the vault (`../..` is refused); symbolic links
+    are not followed, hidden folders are skipped, only `.md`, `.markdown` and `.txt` are read.
+  - Notion: the user's own integration token, checked for shape, stored encrypted with the
+    server key, never returned by the API. What Vero sees is what the user shares with it.
+  - Drive: folder ids are checked (`[A-Za-z0-9_-]`) before going into the query, so they
+    can't change it; only listed file types are downloaded, streamed with a 10 MB cap.
+  - Copies go through the normal upload checks and quota, and are outside content like any
+    knowledge document. Removing a source deletes its copy and its knowledge base.
+  - "Sync now" is limited to once a minute per source; one sync per source at a time.
+  - *Tests (`tests/test_sync.py`):* `test_obsidian_is_copied_incrementally_and_read_only`,
+    `test_bad_sources_are_refused`, `test_only_the_owner_syncs_a_server_vault`,
+    `test_sync_now_is_rate_limited`, `test_notion_token_is_encrypted_and_pages_are_read`,
+    `test_a_refused_notion_token_is_reported`, `test_drive_folder_is_copied_read_only`.
+
 ### T7. SSRF from URL-fetching tools
 - ✅ (M2) `web_fetch`: http/https only; rejects `\`, whitespace, control characters, credentials in
   URLs and non-canonical numeric hosts (`2130706433`, `0x7f.1`, `127.1`, octal). DNS is resolved
@@ -618,6 +636,11 @@ shell tools. Vero disables all of that explicitly:
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
 ## Known gaps (as of M7)
+- Notes and files: Notion and Drive were tested against fakes, not live accounts. Notion pages
+  are copied as text (headings, lists, quotes, to-dos, three levels deep); tables, embedded
+  databases and images are not. A Notion source copies every page shared with the integration
+  (there's no folder picker). A file that's renamed or moved in Obsidian is copied again under
+  its new path. Drive copies one folder tree per source, up to 50 subfolders.
 - Gmail and Calendar were tested against a fake Google (the real endpoints, request formats
   and token flow, simulated); they have not been run against a live Google account yet, which
   needs the operator's own OAuth client. Outlook (Microsoft Graph) is not built yet. Reading

@@ -26,6 +26,12 @@ fs.writeFileSync(
   }),
 );
 
+// A small Obsidian vault the owner may sync (read-only).
+const vaultDir = path.join(dataDir, "vault");
+fs.mkdirSync(path.join(vaultDir, "Projects"), { recursive: true });
+fs.writeFileSync(path.join(vaultDir, "Inbox.md"), ["# Inbox", "Buy seeds.", ""].join("\n"));
+fs.writeFileSync(path.join(vaultDir, "Projects", "Garden.md"), ["# Garden", "Plant tomatoes in May.", ""].join("\n"));
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -56,6 +62,7 @@ export default defineConfig({
         // Set on the API only: the web app streams uploads, so no rebuild is needed.
         VERO_UPLOAD_MAX_BYTES: "40000000",
         VERO_MCP_CONFIG: mcpConfig,
+        VERO_OBSIDIAN_VAULTS: `notes=${vaultDir}`,
       },
     },
     {

@@ -293,7 +293,7 @@ def account_tools(db: Any, user_id: str) -> dict[str, ToolSpec]:
     with db.session() as s:
         account = get_account(s, user_id)
         scopes = list(account.scopes or []) if account is not None else []
-    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE[svc]}
+    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
 
 
 BY_SERVICE = {

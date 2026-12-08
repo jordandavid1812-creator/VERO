@@ -102,7 +102,7 @@ def account_tools_of(db: Session, user_id: str) -> dict[str, Any]:
 
     account = get_account(db, user_id)
     scopes = list(account.scopes or []) if account is not None else []
-    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE[svc]}
+    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
 
 
 def _check(db: Session, settings: Settings, user: User, data: TaskInput) -> Schedule:

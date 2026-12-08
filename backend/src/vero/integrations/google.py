@@ -46,8 +46,11 @@ SCOPES = {
     ),
     # Events on the user's calendars (list and create); no calendar settings or sharing.
     "calendar": ("https://www.googleapis.com/auth/calendar.events",),
+    # Read-only copy of chosen Drive folders into a knowledge base (see integrations/sync.py).
+    "drive": ("https://www.googleapis.com/auth/drive.readonly",),
 }
 STATE_TTL = timedelta(minutes=10)
+MAX_DOWNLOAD = 10_000_000
 TIMEOUT = 20.0
 
 
@@ -320,3 +323,20 @@ class Google:
         if r.status_code >= 400:
             raise GoogleError(f"Google answered HTTP {r.status_code}.")
         return dict(r.json()) if r.content else {}
+
+    async def download(self, need: str, url: str, **kw: Any) -> bytes:
+        """A file's bytes (capped at MAX_DOWNLOAD)."""
+        async with _client(self.transport) as http:
+            token = await self._token(http, need)
+            headers = {"authorization": f"Bearer {token}"}
+            async with http.stream("GET", url, headers=headers, **kw) as r:
+                if r.status_code == 401:
+                    raise NotConnectedError("Google refused the sign-in. Reconnect it in Settings.")
+                if r.status_code >= 400:
+                    raise GoogleError(f"Google answered HTTP {r.status_code}.")
+                body = bytearray()
+                async for chunk in r.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_DOWNLOAD:
+                        raise GoogleError("The file is too large to copy.")
+                return bytes(body)

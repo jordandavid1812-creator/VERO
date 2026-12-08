@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     # Google sign-in for Gmail and Calendar (your own OAuth client; off when unset).
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
+    # Obsidian vaults on this server the owner may sync: "name=/path,other=/path".
+    obsidian_vaults: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
     # Saved memories per user, and proposals waiting for review.
     memory_max_items: int = Field(default=300, ge=1, le=5_000)
     memory_max_pending: int = Field(default=20, ge=1, le=200)
@@ -171,6 +173,18 @@ class Settings(BaseSettings):
     def _split_domains(cls, v: Any) -> Any:
         if isinstance(v, str):
             return [d.strip().lower() for d in v.split(",") if d.strip()]
+        return v
+
+    @field_validator("obsidian_vaults", mode="before")
+    @classmethod
+    def _split_vaults(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            out = {}
+            for part in v.split(","):
+                name, _, path = part.partition("=")
+                if name.strip() and path.strip():
+                    out[name.strip()] = path.strip()
+            return out
         return v
 
     @field_validator("claude_models", mode="before")

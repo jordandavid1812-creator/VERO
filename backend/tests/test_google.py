@@ -160,9 +160,16 @@ def test_sign_in_asks_only_for_what_was_picked(app: FastAPI, owner: TestClient) 
     assert q["scope"].split() == ["openid", "email", EVENTS]
     assert owner.post("/api/integrations/google/start", json={"services": []}).status_code == 422
     assert (
-        owner.post("/api/integrations/google/start", json={"services": ["drive"]}).status_code
+        owner.post("/api/integrations/google/start", json={"services": ["contacts"]}).status_code
         == 422
     )
+    r = owner.post("/api/integrations/google/start", json={"services": ["drive"]})
+    q = {k: v[0] for k, v in parse_qs(urlsplit(r.json()["url"]).query).items()}
+    assert q["scope"].split() == [
+        "openid",
+        "email",
+        "https://www.googleapis.com/auth/drive.readonly",
+    ]
 
 
 def test_not_configured(app: FastAPI, owner: TestClient) -> None:

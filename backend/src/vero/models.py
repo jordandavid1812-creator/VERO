@@ -467,6 +467,57 @@ class OAuthState(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class SyncSource(Base):
+    """An Obsidian folder, a Notion workspace or a Google Drive folder copied (read-only)
+    into a knowledge base of its own."""
+
+    __tablename__ = "sync_sources"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # obsidian | notion | drive
+    name: Mapped[str] = mapped_column(String(80))
+    vault: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    folder: Mapped[str] = mapped_column(String(500), default="")
+    secret: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted (Notion token)
+    knowledge_base_id: Mapped[str | None] = mapped_column(
+        ForeignKey("knowledge_bases.id", ondelete="SET NULL"), nullable=True
+    )
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    last_result: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SyncItem(Base):
+    """One synced file or page: what it was last time (modified time, content hash)."""
+
+    __tablename__ = "sync_items"
+    __table_args__ = (
+        UniqueConstraint("source_id", "external_id", name="uq_sync_items_source_ext"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(
+        ForeignKey("sync_sources.id", ondelete="CASCADE"), index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(500))
+    modified: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
+    document_id: Mapped[str | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class Watcher(Base):
     """A web page Vero checks on a timer: for any change, a price below a threshold, or a
     keyword appearing. Pages are compared as text; no model ever reads them."""

@@ -116,6 +116,7 @@ vero/
 | Proactive | Watchers: check a page every 15 minutes to once a day for any change (new lines shown), a price below a number (optionally near some words), or a word appearing. Told once per change; news is counted in the sidebar | ✅ Proactive 2 |
 | Proactive | Daily and weekly reviews (optional, in the Tasks panel): what you did, open and overdue to-dos, deadlines in the next 14 days, memory and graph suggestions, approvals and watcher news waiting, and 2 to 4 suggested next steps | ✅ Proactive 3 |
 | Connected | Gmail and Google Calendar (your own Google OAuth client): search and read mail, save drafts, list events; **sending an email and creating an event always ask you first** and show the exact message or event. Least-privilege scopes, tokens encrypted on the server, refreshed server-side, revoked on disconnect | ✅ Proactive 4 |
+| Connected | Notes and files (Settings → Notes and files): a read-only copy of an Obsidian vault folder on the server, the Notion pages you share with an integration, or a Google Drive folder, each in its own knowledge base. Synced hourly to daily or on demand, **only changed items copied again** (modified time, then SHA-256); deletions followed. Vero never writes back | ✅ Proactive 5 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration
@@ -165,6 +166,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_MEMORY_PROMPT_CHARS` | `6000` | Characters of saved memories put into each chat (newest first; the rest via `memory_search`) |
 | `VERO_ENABLE_SCHEDULER` | `true` | Run scheduled tasks, reviews and watchers in the API process |
 | `VERO_GOOGLE_CLIENT_ID` / `VERO_GOOGLE_CLIENT_SECRET` | – | Your Google OAuth client, for Gmail and Calendar (see below). Off when unset |
+| `VERO_OBSIDIAN_VAULTS` | – | Obsidian vaults on this server the owner may sync: `name=/path/to/vault,other=/path`. Only the owner sees them |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
 
 ### Connections (MCP), hooks and skills
@@ -324,7 +326,26 @@ needs one Google OAuth client, which you create (Vero never uses a shared one):
    `VERO_GOOGLE_CLIENT_SECRET`, and restart.
 
 Scopes asked for: `openid email`; for Gmail `gmail.readonly` + `gmail.compose`; for Calendar
-`calendar.events`. Only the boxes the person ticks are asked for.
+`calendar.events`; for Drive `drive.readonly` (enable the **Google Drive API** too). Only the
+boxes the person ticks are asked for.
+
+### Notes and files
+
+In **Settings → Notes and files**, add a source. Each gets its own knowledge base named
+"Obsidian: …", "Notion: …" or "Google Drive: …", which you can attach to chats like any other.
+
+- **Obsidian:** list the vaults in `VERO_OBSIDIAN_VAULTS` (in Docker, mount them read-only,
+  e.g. `- /home/me/Vault:/vaults/me:ro`). Markdown and text files are copied; hidden folders
+  (`.obsidian`, `.trash`, `.git`), links and other files are skipped.
+- **Notion:** create an *internal integration* at notion.so/my-integrations with only
+  **Read content**, share the pages you want with it, and paste its token. The token is
+  stored encrypted and never shown again.
+- **Google Drive:** connect Google with *Drive (read-only)* ticked, then paste a folder id (the
+  last part of the folder's address). Google Docs and Slides are copied as text, Sheets as CSV;
+  PDFs, Word and text files as they are; subfolders are included.
+
+Up to 500 items per source and 10 MB per file; the normal upload checks and your storage quota
+apply.
 
 ### Tools and permissions
 

@@ -171,6 +171,36 @@ export type TaskBody = {
 export type Integrations = {
   google: { available: boolean; connected: boolean; email: string | null; services: string[]; scopes: string[] };
 };
+export type GoogleService = "email" | "calendar" | "drive";
+export type SyncKind = "obsidian" | "notion" | "drive";
+export type SyncSource = {
+  id: string;
+  kind: SyncKind;
+  name: string;
+  vault: string | null;
+  folder: string;
+  knowledge_base_id: string | null;
+  interval_minutes: number;
+  enabled: boolean;
+  next_sync_at: string | null;
+  last_synced_at: string | null;
+  last_status: "ok" | "error" | null;
+  last_error: string | null;
+  last_result: Record<string, number> | null;
+  items: number;
+};
+export type SyncOverview = {
+  available: { obsidian: string[]; notion: boolean; drive: boolean };
+  sources: SyncSource[];
+};
+export type SyncBody = {
+  kind: SyncKind;
+  name?: string;
+  vault?: string;
+  folder?: string;
+  token?: string;
+  interval_minutes?: number;
+};
 export type WatchKind = "change" | "price" | "keyword";
 export type Watcher = {
   id: string;
@@ -570,8 +600,14 @@ export const api = {
   deleteMemory: (id: string) => request<void>("DELETE", `/api/memory/${id}`),
   clearMemories: () => request<void>("DELETE", "/api/memory"),
   integrations: () => request<Integrations>("GET", "/api/integrations"),
-  startGoogle: (services: ("email" | "calendar")[]) =>
+  startGoogle: (services: GoogleService[]) =>
     request<{ url: string }>("POST", "/api/integrations/google/start", { services }),
+  syncSources: () => request<SyncOverview>("GET", "/api/sync"),
+  addSyncSource: (body: SyncBody) => request<SyncSource>("POST", "/api/sync", body),
+  editSyncSource: (id: string, body: { name?: string; interval_minutes?: number; enabled?: boolean }) =>
+    request<SyncSource>("PATCH", `/api/sync/${id}`, body),
+  deleteSyncSource: (id: string) => request<void>("DELETE", `/api/sync/${id}`),
+  syncNow: (id: string) => request<SyncSource>("POST", `/api/sync/${id}/run`),
   disconnectGoogle: () => request<{ revoked: boolean }>("DELETE", "/api/integrations/google"),
   tasks: () => request<ScheduledTask[]>("GET", "/api/tasks"),
   reviews: () => request<Reviews>("GET", "/api/reviews"),
