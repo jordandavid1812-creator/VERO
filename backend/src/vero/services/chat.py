@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, cast
 
 from sqlalchemy import select
@@ -29,6 +30,7 @@ from vero.models import (
     Conversation,
     Document,
     Message,
+    Note,
     PermissionRule,
     Preset,
     User,
@@ -41,6 +43,7 @@ from vero.providers.base import (
     ChatTurn,
     DocumentInput,
     ImageInput,
+    ProviderEvent,
     Reasoning,
     StorageScope,
     TextDelta,
@@ -52,6 +55,7 @@ from vero.providers.base import (
 from vero.providers.registry import ProviderRegistry, UnknownModelError
 from vero.security.redact import redact
 from vero.services import artifacts as artifacts_svc
+from vero.services import research as research_svc
 from vero.services import selfcheck
 from vero.services.branches import newest_leaf, path_to
 from vero.services.compaction import (
@@ -67,6 +71,7 @@ from vero.services.compaction import (
 from vero.services.memory import get_memory, list_memories, memory_block
 from vero.services.modes import turn_mode
 from vero.services.prefs import Prefs
+from vero.services.research import RESEARCH_TOOLS
 from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
 
 # parent_id value for "continue the branch being shown" (message ids are positive).
@@ -107,6 +112,10 @@ class AttachmentError(ValueError):
 
 
 class ConversationBusyError(RuntimeError):
+    pass
+
+
+class ResearchUnavailableError(ValueError):
     pass
 
 
@@ -234,6 +243,7 @@ class ChatService:
         unattended: Unattended | None = None,
         only_tools: list[str] | None = None,
         artifact_id: str | None = None,
+        research: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield SSE-ready events: start, [compacting, compacted], delta*, then done or error.
 
@@ -270,6 +280,7 @@ class ChatService:
             unattended=unattended,
             only_tools=only_tools,
             artifact_id=artifact_id,
+            research=research,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
@@ -323,7 +334,12 @@ class ChatService:
         unattended: Unattended | None = None,
         only_tools: list[str] | None = None,
         artifact_id: str | None = None,
+        research: bool = False,
     ) -> dict[str, Any]:
+        if research:
+            if not self.settings.enable_research or unattended is not None:
+                raise ResearchUnavailableError("Research isn't available here.")
+            only_tools = list(RESEARCH_TOOLS)
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
             model_id = model_id or conv.model
@@ -407,6 +423,14 @@ class ChatService:
                     unattended=unattended,
                     only_tools=only_tools,
                 )
+            if research:
+                lookups = set(runtime.tools) if runtime is not None else set()
+                if not lookups & {"web_search", "knowledge_search"}:
+                    raise ResearchUnavailableError(
+                        "Research needs web search or your documents, and this chat has neither."
+                    )
+                assert runtime is not None
+                runtime.research_tools = frozenset(RESEARCH_TOOLS)
             system_extra = ""
             if memory_on:
                 tools = runtime.tools if runtime is not None else {}
@@ -467,6 +491,8 @@ class ChatService:
                 compact = plan(
                     history, [m.id for m in shown], len(model_text), self.settings.compact_at_chars
                 )
+            if research:
+                compact = None  # a research run doesn't send the history
             if compact is not None:
                 resume = None  # the history is rebuilt from the new summary
             base_extra = system_extra
@@ -518,6 +544,7 @@ class ChatService:
                 "history": history,
                 "previous_summary": summary,
                 "base_extra": base_extra,
+                "research": research,
                 "needs_title": not conv.temporary
                 and not conv.title_generated
                 and conv.id not in self._titles_pending,
@@ -716,6 +743,16 @@ class ChatService:
                     "mode": prep["mode"],
                 },
             }
+            if prep.get("research"):
+                run = self._research(user_id, prep, steps, by_id)
+                try:
+                    async for out in run:
+                        if out["event"] in ("done", "error"):
+                            finished = True
+                        yield out
+                finally:
+                    await run.aclose()  # stopping here cancels the lookups in flight
+                return
             if prep.get("compact") is not None:
                 yield {"event": "compacting", "data": {}}
                 yield await self._compact_for_turn(user_id, prep)
@@ -731,48 +768,8 @@ class ChatService:
                         if prep["show_reasoning"]:
                             prep["reasoning"].append(ev.text)
                             yield {"event": "reasoning", "data": {"text": ev.text}}
-                    elif isinstance(ev, ToolStart):
-                        step = {
-                            "id": ev.id,
-                            "name": ev.name,
-                            "input": redact_obj(ev.input),
-                            "parent": ev.parent,
-                            "status": "running",
-                            "output": None,
-                        }
-                        steps.append(step)
-                        by_id[ev.id] = step
-                        yield {"event": "tool_start", "data": step}
-                    elif isinstance(ev, ToolEnd):
-                        step = by_id.get(ev.id) or {"id": ev.id, "name": "?", "input": {}}
-                        step.update(status="error" if ev.is_error else "done", output=ev.output)
-                        yield {
-                            "event": "tool_end",
-                            "data": {"id": ev.id, "status": step["status"], "output": ev.output},
-                        }
-                    elif isinstance(ev, ApprovalNeeded):
-                        kind = (
-                            request.runtime.approval_kind(ev.tool)
-                            if request.runtime is not None
-                            else ("exec", True)
-                        )
-                        yield {
-                            "event": "approval",
-                            "data": {
-                                "approval_id": ev.approval_id,
-                                "tool": ev.tool,
-                                "risk": kind[0],
-                                "once_only": kind[1],
-                                "summary": self._approval_summary(user_id, ev.tool, ev.input),
-                                "input": redact_obj(ev.input),
-                                "tool_use_id": ev.tool_use_id,
-                            },
-                        }
-                    elif isinstance(ev, ApprovalDone):
-                        yield {
-                            "event": "approval_done",
-                            "data": {"approval_id": ev.approval_id, "decision": ev.decision},
-                        }
+                    elif isinstance(ev, ToolStart | ToolEnd | ApprovalNeeded | ApprovalDone):
+                        yield self._ui_event(user_id, ev, steps, by_id, request)
                     elif isinstance(ev, TurnDone):
                         text = ev.text or "".join(parts)
                         cost, session_id = ev.cost_usd, ev.session_id
@@ -859,6 +856,139 @@ class ChatService:
                         }
                     )
                 )
+
+    def _ui_event(
+        self,
+        user_id: str,
+        ev: ToolStart | ToolEnd | ApprovalNeeded | ApprovalDone,
+        steps: list[dict[str, Any]],
+        by_id: dict[str, dict[str, Any]],
+        request: ChatRequest,
+    ) -> dict[str, Any]:
+        """A tool step or approval as an SSE event (the step list is kept for the reply)."""
+        if isinstance(ev, ToolStart):
+            step = {
+                "id": ev.id,
+                "name": ev.name,
+                "input": redact_obj(ev.input),
+                "parent": ev.parent,
+                "status": "running",
+                "output": None,
+            }
+            steps.append(step)
+            by_id[ev.id] = step
+            return {"event": "tool_start", "data": step}
+        if isinstance(ev, ToolEnd):
+            step = by_id.get(ev.id) or {"id": ev.id, "name": "?", "input": {}}
+            step.update(status="error" if ev.is_error else "done", output=ev.output)
+            return {
+                "event": "tool_end",
+                "data": {"id": ev.id, "status": step["status"], "output": ev.output},
+            }
+        if isinstance(ev, ApprovalNeeded):
+            kind = (
+                request.runtime.approval_kind(ev.tool)
+                if request.runtime is not None
+                else ("exec", True)
+            )
+            return {
+                "event": "approval",
+                "data": {
+                    "approval_id": ev.approval_id,
+                    "tool": ev.tool,
+                    "risk": kind[0],
+                    "once_only": kind[1],
+                    "summary": self._approval_summary(user_id, ev.tool, ev.input),
+                    "input": redact_obj(ev.input),
+                    "tool_use_id": ev.tool_use_id,
+                },
+            }
+        return {
+            "event": "approval_done",
+            "data": {"approval_id": ev.approval_id, "decision": ev.decision},
+        }
+
+    async def _research(
+        self,
+        user_id: str,
+        prep: dict[str, Any],
+        steps: list[dict[str, Any]],
+        by_id: dict[str, dict[str, Any]],
+    ) -> AsyncGenerator[dict[str, Any]]:
+        """A Deep Research run (services/research.py) in place of a normal reply. Stopping
+        the stream (the Stop button, or the page closing) cancels every lookup in flight."""
+        request: ChatRequest = prep["request"]
+        rt = request.runtime
+        assert rt is not None
+        s = self.settings
+        limits = research_svc.Limits(
+            max_questions=s.research_max_questions,
+            max_sources=s.research_max_sources,
+            per_question=s.research_sources_per_question,
+            max_budget_usd=s.research_max_budget_usd,
+            max_calls=s.research_max_calls,
+            concurrency=s.research_concurrency,
+        )
+        queue: asyncio.Queue[ProviderEvent | None] = asyncio.Queue()
+        rt.bind(queue.put_nowait)
+        job = research_svc.Research(
+            prep["provider"],
+            prep["local_model"],
+            rt,
+            StorageScope(user_id, prep["conversation_id"]),
+            limits,
+            queue.put_nowait,
+        )
+        task = asyncio.create_task(job.run(prep["user_content"]))
+        task.add_done_callback(lambda _t: queue.put_nowait(None))
+        try:
+            while (ev := await queue.get()) is not None:
+                if isinstance(ev, ToolStart | ToolEnd | ApprovalNeeded | ApprovalDone):
+                    yield self._ui_event(user_id, ev, steps, by_id, request)
+            try:
+                result = task.result()
+            except Exception:
+                log.exception("research failed")
+                self._save_reply(user_id, prep, "", "error", job.spent or None, None)
+                yield {"event": "error", "data": {"message": "The research failed."}}
+                return
+            title = "Research: " + " ".join(prep["user_content"].split())[:150]
+            with self.db.session() as db:
+                note = Note(user_id=user_id, title=title[:200], content=result.text)
+                db.add(note)
+                db.commit()
+                note_id = note.id
+            text = result.text + f"\n_Saved to your notes as “{title}”._\n"
+            rt.ctx.extra["citations"] = []  # this report numbers its own sources
+            yield {"event": "delta", "data": {"text": text}}
+            msg_id, total = self._save_reply(user_id, prep, text, "complete", result.cost_usd, None)
+            yield {
+                "event": "done",
+                "data": {
+                    "message_id": msg_id,
+                    "cost_usd": result.cost_usd,
+                    "total_cost_usd": total,
+                    "sources": [],
+                    "memory_proposals": [],
+                    "graph_proposals": [],
+                    "research": {
+                        "note_id": note_id,
+                        "sources": len(result.sources),
+                        "findings": len(result.findings),
+                        "calls": result.calls,
+                        "stopped_early": result.capped,
+                    },
+                },
+            }
+            if prep["needs_title"]:
+                self._spawn_title(
+                    user_id, prep["conversation_id"], prep["model_id"], prep["user_content"], text
+                )
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
 
     def _approval_summary(self, user_id: str, tool: str, args: dict[str, Any]) -> str | None:
         """A readable line for the approval card where the input alone is just an id."""

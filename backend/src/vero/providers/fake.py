@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from collections.abc import AsyncIterator
 
 from vero.providers.base import (
@@ -113,6 +114,36 @@ class FakeProvider:
         yield TextDelta(reply)
         yield TurnDone(text=reply, cost_usd=0.0)
 
+    async def _research(self, system_prompt: str, prompt: str) -> Completion:
+        """Deep Research steps. Plan: three sub-questions ("MANYQ" asks for eight). Extract:
+        the first sentence of each source, plus a finding citing a source that doesn't exist
+        and one whose quote isn't in its source (both must be dropped). Report: the findings,
+        plus a citation [99] that must be removed. "SLOWRESEARCH" makes extraction slow."""
+        if system_prompt.startswith("You plan research"):
+            q = prompt.split("<question>\n", 1)[-1].split("\n</question>", 1)[0]
+            n = 8 if "MANYQ" in q else 3
+            subs = ["background", "latest figures", "criticism", *[f"angle {i}" for i in range(5)]]
+            return Completion(json.dumps({"questions": [f"{q} {x}" for x in subs[:n]]}), 0.01)
+        if system_prompt.startswith("You extract findings"):
+            if "SLOWRESEARCH" in prompt:
+                await asyncio.sleep(30)
+            findings: list[dict[str, object]] = []
+            for n, text in re.findall(r'<source n="(\d+)"[^>]*>\n([\s\S]*?)\n</source>', prompt):
+                sentence = " ".join(text.split(". ")[0].split()[:14])
+                findings.append({"claim": f"Source {n} says: {sentence}", "sources": [int(n)],
+                                 "quote": sentence, "date": ""})  # fmt: skip
+                findings.append({"claim": "Misquoted", "sources": [int(n)],
+                                 "quote": "words that are not in this page at all"})  # fmt: skip
+            findings.append({"claim": "Invented", "sources": [99], "quote": "anything at all"})
+            return Completion(json.dumps({"findings": findings}), 0.01)
+        lines = prompt.split("<findings>\n", 1)[-1].split("\n</findings>", 1)[0]
+        return Completion(
+            "## Summary\nThe sources agree on the main points [1]. A made-up claim [99].\n\n"
+            f"## Key findings\n{lines}\n\n## Where sources disagree\nThey don't.\n\n"
+            "## Open questions\nNewer data would help.",
+            0.01,
+        )
+
     async def complete(
         self,
         model: str,
@@ -140,6 +171,8 @@ class FakeProvider:
         if system_prompt.startswith("You revise an answer"):
             answer = prompt.split("<answer>\n", 1)[-1].split("\n</answer>", 1)[0]
             return Completion(text=answer.replace("WRONG", "right"), cost_usd=0.0004)
+        if system_prompt.startswith(("You plan research", "You extract findings", "You write a")):
+            return await self._research(system_prompt, prompt)
         if "<transcript>" in prompt:
             # Summary: the user's lines, so tests can see what was folded in.
             said = [

@@ -274,6 +274,8 @@ class SendIn(In):
     parent_id: int | None = Field(default=None, ge=1)
     # The artifact the user has open and is asking about (its id is passed to the model).
     artifact_id: ObjId | None = None
+    # Deep Research: answer with a researched report instead of a normal reply.
+    research: bool = False
 
 
 class RetryIn(In):

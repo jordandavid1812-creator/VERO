@@ -770,6 +770,33 @@ shell tools. Vero disables all of that explicitly:
 - ✅ (M7) `settings.changed`, `settings.reset`, `settings.workspace_changed`,
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
+- ✅ (Smarter 1) **Deep Research.**
+  - The plan (the sub-questions) is made from the question the user typed only: no earlier
+    messages and no outside content, so nothing injected can choose the searches.
+  - URLs to read come only from the search service's results, never from page text or the
+    model; the model never picks a tool or its input in a research run. Page text reaches the
+    model only inside untrusted `<source>` blocks, and its answer is parsed as JSON findings,
+    never acted on.
+  - Every lookup goes through the chat's ToolRuntime: the SSRF guard, the person's deny
+    rules, hooks and the audit log apply. Turning Research on is the go-ahead for that run's
+    read-only lookups (web search, page reads, document search), so the permission mode's
+    "ask" for web reads doesn't ask again; the person's own ask rules and hooks still do.
+    Nothing in a run writes anything except the report, saved as the user's own note.
+  - Citations: a finding is kept only if its short quote is found (normalised) in the text of
+    a source it cites; citation numbers in the report that aren't a source read in this run
+    are removed; the evidence table and the source list are written by code from what was
+    actually fetched.
+  - Caps: sub-questions, sources (a slot is reserved before each read, so parallel questions
+    can't exceed it), model calls, and dollars (model calls run one at a time so the cap is
+    exact; the provider is also given the remaining amount). Stop cancels every lookup and
+    model call in flight; nothing is saved but a stopped reply.
+  - *Tests (`tests/test_research.py`, 10):* `test_report_cites_only_what_was_read` (real
+    fetches through the SSRF guard to a local server, an internal address blocked),
+    `test_caps_on_questions_sources_and_calls`, `test_dollar_budget`,
+    `test_deny_rules_still_apply`, `test_ask_rules_still_ask`,
+    `test_stopping_cancels_everything`, `test_documents_only`, `test_unavailable`,
+    `test_parsers_and_citation_cleaning`, `test_status`. E2E (`e2e/research.spec.ts`).
+
 - ✅ (Proactive 7) **Notifications.**
   - What is sent is written by Vero's templates: a task's name with "the result is ready" or
     "N actions wait for your approval", a watcher's name with "the page changed", a reminder's
@@ -823,6 +850,12 @@ shell tools. Vero disables all of that explicitly:
   under docker compose. Without gVisor, containers share the host kernel. On a Windows host a
   link left by the program may not be detected as a link; such files are skipped as unreadable.
   Only the packages in the image are available (no pip install: no network).
+- Deep Research: quote checking proves a source contains the quoted words, not that the
+  claim drawn from them is right; the report is still the model's reading. Pages are read as
+  text (no PDFs from the web, no JavaScript-only pages). Sources' dates are only what the page
+  text shows. It was tested with a fake model and a local web server, not live searches.
+  Earlier messages in the chat are not used for planning (by design). There is no notes page
+  in the app yet: the saved note is found by asking Vero (notes tools) or by Markdown export.
 - Notifications: Web Push was tested with a mocked push service and an independent
   decryption library, not against live FCM/Mozilla/Apple endpoints (headless browsers can't
   subscribe). A browser that rotates its subscription (`pushsubscriptionchange`) must be turned

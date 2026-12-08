@@ -118,6 +118,9 @@ class ToolRuntime:
         self.unattended = unattended
         # Tools the user said may run without a click in this chat ("trust code here").
         self.trusted_tools = trusted_tools
+        # Read-only lookups the user started by turning Research on (services/research.py):
+        # the code picks their queries and URLs, not the model, so they don't ask again.
+        self.research_tools: frozenset[str] = frozenset()
         self._authorized: Counter[str] = Counter()
         # Set once outside content (web pages, documents, attachments) entered this turn.
         self.tainted = False
@@ -183,6 +186,13 @@ class ToolRuntime:
             # The sandbox is the boundary for these (no network, copies of chosen files),
             # so outside content in the chat doesn't take the trust away.
             d = Decision("allow", "chat_trust", "this chat is trusted to run code")
+        if (
+            d.effect == "ask"
+            and d.source in ("mode", "taint")  # never the user's own ask rules or hooks
+            and tool in self.research_tools
+            and spec.risk in ("safe", "web")
+        ):
+            d = Decision("allow", "research", "you started this research")
         if d.effect == "deny":
             self._audit("tool.denied", tool, args, source=d.source)
             return False, f"Not allowed: {d.reason or 'blocked by your permission settings'}."

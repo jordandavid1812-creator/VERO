@@ -15,6 +15,8 @@ import {
   ApiError,
   streamMessage,
   voiceApi,
+  researchApi,
+  type ResearchStatus,
   type VoiceStatus,
   fileUrl,
   uploadFile,
@@ -129,6 +131,44 @@ function CopyButton({ text }: { text: string }) {
       {copied ? <IconCheck className="h-3.5 w-3.5" /> : <IconCopy className="h-3.5 w-3.5" />}
       {copied ? "Copied" : "Copy"}
     </button>
+  );
+}
+
+/** A research report as a Markdown file, or printed (the browser's "Save as PDF"). */
+function ReportExport({ id, text }: { id: number; text: string }) {
+  const name = (/^# (.+)$/m.exec(text)?.[1] ?? "Research").replace(/[^\w\- ]+/g, "").trim().slice(0, 80) || "Research";
+  function download() {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function print() {
+    const el = document.getElementById(`reply-${id}`);
+    if (!el) return;
+    document.body.classList.add("vero-printing");
+    el.classList.add("vero-print-target");
+    const done = () => {
+      document.body.classList.remove("vero-printing");
+      el.classList.remove("vero-print-target");
+      window.removeEventListener("afterprint", done);
+    };
+    window.addEventListener("afterprint", done);
+    window.print();
+  }
+  return (
+    <>
+      <button type="button" onClick={download} className={ACT} title="Download the report as a Markdown file">
+        <IconFile className="h-3.5 w-3.5" />
+        Markdown
+      </button>
+      <button type="button" onClick={print} className={ACT} title="Print the report, or choose Save as PDF">
+        <IconFile className="h-3.5 w-3.5" />
+        PDF
+      </button>
+    </>
   );
 }
 
@@ -305,6 +345,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => speakerRef.current?.stop();
   }, []);
   const stopSpeaking = useCallback(() => speakerRef.current?.stop(), []);
+  // Deep Research: the composer's Research switch, when the server offers it.
+  const [research, setResearch] = useState<ResearchStatus | null>(null);
+  const [researchOn, setResearchOn] = useState(false);
+  useEffect(() => {
+    researchApi.status().then(setResearch, () => setResearch(null));
+  }, []);
   const preferredModel = prefs.get<string | null>("chat.default_model", null);
   const stepsOpen = prefs.get<string>("chat.tool_steps", "collapsed") === "expanded";
   const shortcutsOn = prefs.get("shortcuts.enabled", true);
@@ -739,6 +785,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       target: { kind: "continue" },
       keep: messages,
       artifactId: askArtifact?.id,
+      research: researchOn,
       onStarted: () => {
         setInput("");
         setPending([]);
@@ -832,6 +879,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     keep: Message[];
     artifactId?: string;
     speak?: boolean;
+    research?: boolean;
     onStarted?: () => void;
   }) {
     if (sending) return;
@@ -939,6 +987,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         opts.attachments.map((a) => a.id),
         opts.target,
         opts.artifactId,
+        opts.research,
       );
       await loadChats();
       if (isNew && !temporary) void pollTitle(chatId);
@@ -1578,7 +1627,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         ))}
                       {m.reasoning && <ReasoningSummary text={m.reasoning} />}
                       {m.content ? (
-                        <div className="bubble-vero rounded-3xl rounded-tl-md px-4 py-3 text-zinc-100">
+                        <div id={`reply-${m.id}`} className="bubble-vero rounded-3xl rounded-tl-md px-4 py-3 text-zinc-100">
                           <Markdown text={m.content} />
                           {m.checking && (
                             <div className="mt-2">
@@ -1619,6 +1668,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       {m.check && <CheckBadge check={m.check} />}
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
                         {m.content && m.status !== "streaming" && <CopyButton text={m.content} />}
+                        {m.status === "complete" && (m.tool_steps ?? []).some((s) => s.name === "research_report") && (
+                          <ReportExport id={m.id} text={m.content} />
+                        )}
                         {m.status !== "streaming" && m.id > 0 && !sending && (
                           <>
                             <button
@@ -1857,7 +1909,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 e.preventDefault();
                 void attachFiles(files.map(namePasted));
               }}
-              placeholder={dragOver ? "Drop files to attach them" : "Ask Vero anything…"}
+              placeholder={dragOver ? "Drop files to attach them" : researchOn ? "What should Vero research?" : "Ask Vero anything…"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
             />
             <div className="flex items-center gap-1.5 px-1">
@@ -1881,7 +1933,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
                 >
                   <IconGhost className="h-4 w-4" />
-                  <span className={voice?.stt ? "hidden sm:inline" : ""}>Temporary chat</span>
+                  <span className={voice?.stt || research?.available ? "hidden sm:inline" : ""}>Temporary chat</span>
                 </button>
               )}
               <select
@@ -1898,6 +1950,19 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   </option>
                 ))}
               </select>
+              {research?.available && (
+                <button
+                  type="button"
+                  aria-pressed={researchOn}
+                  onClick={() => setResearchOn((r) => !r)}
+                  aria-label="Research"
+                  title={`Deep Research: Vero splits your question into up to ${research.max_questions} parts, reads up to ${research.max_sources} sources${research.web ? " on the web and" : ""} in your documents, checks the quotes, and writes a report with citations (saved to your notes). Costs up to $${research.max_budget_usd.toFixed(2)}.`}
+                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+                >
+                  <IconGlobe className="h-4 w-4" />
+                  <span className="hidden sm:inline">Research</span>
+                </button>
+              )}
               <span className="flex-1" />
               {voice?.stt && (
                 <VoiceControls
@@ -1925,7 +1990,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   onClick={() => abortRef.current?.abort()}
                   aria-label="Stop"
                   title="Stop (Esc)"
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"
                 >
                   <IconStop className="h-4 w-4" />
                 </button>
@@ -1939,7 +2004,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       ? "Wait until your files are ready"
                       : `Send (${enterToSend ? "Enter" : showCombo("Mod+Enter")})`
                   }
-                  className="vero-primary flex h-10 w-10 items-center justify-center rounded-full"
+                  className="vero-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
                 >
                   <IconArrowUp className="h-5 w-5" />
                 </button>

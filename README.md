@@ -108,6 +108,7 @@ vero/
 | UI | Every shortcut can be changed or switched off; Ctrl/Cmd+/ lists them; Ctrl/Cmd+Shift+C copies the last reply | ✅ M7 |
 | Chat | Enter-to-send or Ctrl/Cmd+Enter, model for new chats, tool steps open or folded | ✅ M7 |
 | Sharing | Read-only share links: **off by default**, members-only or public, expire, revocable, never indexed | ✅ M7 |
+| Chat | Deep Research (the **Research** switch in the composer): the question is split into 3 to 6 sub-questions, each researched in parallel on the web and in your documents; findings are kept only if their quote is really in the source they cite; the report (summary, key findings, where sources disagree, open questions, an evidence table and the sources read) is saved as a note and can be downloaded as Markdown or printed to PDF. Live steps, Stop at any time, capped by sub-questions, sources, model calls and dollars | ✅ Smarter 1 |
 | Chat | Thinking modes per chat: Quick (fastest model, no extended thinking), Think (default), Deep (strongest model, more thinking, higher cost cap); presets and your settings pick the default | ✅ Smarter 1 |
 | Chat | Optional reasoning summary, folded under the reply; never logged, never shared | ✅ Smarter 1 |
 | Memory | Knowledge graph: people, projects, places, organisations and goals, with dated facts (works on, decided, prefers, deadline, related to). Vero suggests, you approve; ask "what did I decide about X last month". List and graph views; edit, merge duplicates, delete | ✅ Smarter 1 |
@@ -181,6 +182,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_VOICE_TTS` | `browser` | Reading replies aloud: `browser` (on-device voices only), `openai` (any `/audio/speech`), or `off` |
 | `VERO_VOICE_TTS_URL` / `VERO_VOICE_TTS_MODEL` / `VERO_VOICE_TTS_VOICE` / `VERO_VOICE_TTS_API_KEY` | OpenAI / `tts-1` / `alloy` / – | e.g. Kokoro-FastAPI: `http://localhost:8880/v1`, `kokoro`, `af_bella` |
 | `VERO_VOICE_MAX_SECONDS` | `120` | Longest single recording |
+| `VERO_ENABLE_RESEARCH` | `true` | The Research switch. Its caps: `VERO_RESEARCH_MAX_QUESTIONS` (6), `VERO_RESEARCH_MAX_SOURCES` (12), `VERO_RESEARCH_SOURCES_PER_QUESTION` (3), `VERO_RESEARCH_MAX_CALLS` (10 model calls), `VERO_RESEARCH_MAX_BUDGET_USD` (1.00), `VERO_RESEARCH_CONCURRENCY` (3) |
 | `VERO_SMTP_HOST` / `VERO_SMTP_PORT` / `VERO_SMTP_SECURITY` | – / `587` / `starttls` | Email notifications: your SMTP server (`starttls`, `ssl` or `none`). Off unless the host and `VERO_SMTP_FROM` are set. Vero only ever emails an address its user confirmed with a code |
 | `VERO_SMTP_USERNAME` / `VERO_SMTP_PASSWORD` / `VERO_SMTP_FROM` | – | Login for that server, and the From address |
 | `VERO_VAPID_SUBJECT` | `VERO_PUBLIC_ORIGIN` | Contact for browser push services (`mailto:you@example.com` or an https URL). The VAPID key is made on first use in `data/vapid_private.pem` |

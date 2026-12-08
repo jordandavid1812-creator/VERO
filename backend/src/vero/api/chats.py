@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from vero.agent.hooks import HookBlocked
+from vero.agent.tools.web import search_backend
 from vero.api.deps import current_user, get_db
 from vero.api.schemas import (
     BranchIn,
@@ -37,6 +38,7 @@ from vero.services.chat import (
     CompactionError,
     ConversationBusyError,
     ConversationNotFoundError,
+    ResearchUnavailableError,
     get_owned_conversation,
 )
 from vero.services.compaction import summary_info
@@ -222,6 +224,20 @@ def delete_chat(
     erase_conversation(db, request.app.state.settings, request.app.state.knowledge, conv)
 
 
+@router.get("/research")
+def research_status(request: Request, _user: User = Depends(current_user)) -> dict[str, Any]:
+    """Whether the Research switch is offered, what it looks in, and its caps."""
+    s = request.app.state.settings
+    overrides = request.app.state.chat.tool_context_overrides
+    return {
+        "available": s.enable_research,
+        "web": search_backend(s) is not None or overrides.get("search") is not None,
+        "max_questions": s.research_max_questions,
+        "max_sources": s.research_max_sources,
+        "max_budget_usd": s.research_max_budget_usd,
+    }
+
+
 def _sse(event: dict[str, Any]) -> str:
     return f"event: {event['event']}\ndata: {json.dumps(event['data'])}\n\n"
 
@@ -243,6 +259,7 @@ async def send_message(
         body.attachments,
         parent_id=parent,
         artifact_id=body.artifact_id,
+        research=body.research,
     )
 
 
@@ -265,6 +282,7 @@ async def _turn_response(
     parent_id: int | None = CURRENT_BRANCH,
     retry_of: int | None = None,
     artifact_id: str | None = None,
+    research: bool = False,
 ) -> StreamingResponse:
     try:
         events = await request.app.state.chat.run_turn(
@@ -276,8 +294,15 @@ async def _turn_response(
             parent_id=parent_id,
             retry_of=retry_of,
             artifact_id=artifact_id,
+            research=research,
         )
-    except (AttachmentError, BranchError, HookBlocked, PromptError) as exc:
+    except (
+        AttachmentError,
+        BranchError,
+        HookBlocked,
+        PromptError,
+        ResearchUnavailableError,
+    ) as exc:
         raise HTTPException(400, str(exc)) from None
     except ConversationNotFoundError:
         raise HTTPException(404, "Chat not found") from None

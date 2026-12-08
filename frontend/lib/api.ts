@@ -838,6 +838,11 @@ export type TurnTarget =
 /** POST a message and parse the text/event-stream reply incrementally. */
 export type VoiceStatus = { stt: boolean; tts: "off" | "browser" | "server"; max_seconds: number; keep_recordings: boolean; read_aloud: boolean };
 
+export type ResearchStatus = { available: boolean; web: boolean; max_questions: number; max_sources: number; max_budget_usd: number };
+export const researchApi = {
+  status: () => request<ResearchStatus>("GET", "/api/research"),
+};
+
 export const voiceApi = {
   status: () => request<VoiceStatus>("GET", "/api/voice"),
   /** A WAV recording to text. partial: a live transcript of a recording still going on. */
@@ -918,6 +923,7 @@ export async function streamMessage(
   attachments: string[] = [],
   target: TurnTarget = { kind: "continue" },
   artifactId?: string,
+  research = false,
 ): Promise<void> {
   const retry = target.kind === "retry";
   const url = retry ? `/api/chats/${chatId}/messages/${target.messageId}/retry` : `/api/chats/${chatId}/messages`;
@@ -929,6 +935,7 @@ export async function streamMessage(
         ...(attachments.length ? { attachments } : {}),
         ...(target.kind === "edit" ? { parent_id: target.parentId } : {}),
         ...(artifactId ? { artifact_id: artifactId } : {}),
+        ...(research ? { research: true } : {}),
       };
   const res = await fetch(url, {
     method: "POST",

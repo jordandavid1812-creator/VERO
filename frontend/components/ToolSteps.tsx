@@ -33,6 +33,9 @@ const LABELS: Record<string, string> = {
   memory_search: "Searched memories",
   memory_forget: "Forget a memory",
   Agent: "Asked a helper",
+  research_plan: "Planned the research",
+  research_question: "Researched",
+  research_report: "Wrote the report",
   artifact_create: "Made an artifact",
   artifact_update: "Updated an artifact",
   artifact_read: "Read an artifact",
@@ -42,7 +45,7 @@ const LABELS: Record<string, string> = {
 /** One short line that says what the step was about (query, URL, title, path...). */
 function subject(step: Pick<ToolStep, "name" | "input">): string {
   const i = step.input ?? {};
-  const pick = ["query", "url", "title", "path", "expression", "command", "description", "subagent_type"];
+  const pick = ["question", "query", "url", "title", "path", "expression", "command", "description", "subagent_type"];
   for (const k of pick) {
     const v = i[k];
     if (typeof v === "string" && v) return v.length > 90 ? v.slice(0, 90) + "…" : v;

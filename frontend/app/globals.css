@@ -500,3 +500,23 @@ select:not([multiple]) {
     background-position: right 0.7rem center, 0 0 !important;
     background-size: 0.95rem, 100% 100% !important;
 }
+
+/* Printing one research report (Save as PDF): only that reply, black on white. */
+@media print {
+  body.vero-printing * {
+    visibility: hidden !important;
+  }
+  body.vero-printing .vero-print-target,
+  body.vero-printing .vero-print-target * {
+    visibility: visible !important;
+    color: #000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  body.vero-printing .vero-print-target {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+}

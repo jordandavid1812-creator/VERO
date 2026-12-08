@@ -109,6 +109,15 @@ class Settings(BaseSettings):
     enable_code_runner: bool = False
     # Artifacts: documents, tables, charts, diagrams and HTML apps beside the chat.
     enable_artifacts: bool = True
+    # Deep Research (services/research.py): the "Research" switch in the composer. Each run is
+    # capped: sub-questions, sources read, model calls and dollars.
+    enable_research: bool = True
+    research_max_questions: int = Field(default=6, ge=1, le=8)
+    research_max_sources: int = Field(default=12, ge=1, le=40)
+    research_sources_per_question: int = Field(default=3, ge=1, le=6)
+    research_max_calls: int = Field(default=10, ge=2, le=30)
+    research_max_budget_usd: float = Field(default=1.0, gt=0, le=20)
+    research_concurrency: int = Field(default=3, ge=1, le=6)
     # Voice. Speech to text needs a server (nothing is sent to a browser vendor's cloud):
     # "openai" is any OpenAI-compatible /audio/transcriptions endpoint (OpenAI, Groq, or a
     # local faster-whisper / Speaches server). Text to speech: "browser" uses only voices that
