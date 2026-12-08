@@ -317,6 +317,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [active, setActive] = useState<ActiveChat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  // Local models (Private chats) and the one a new private chat starts with; null: none.
+  const [localModels, setLocalModels] = useState<string[]>([]);
+  const [privateModel, setPrivateModel] = useState<string | null>(null);
   const [model, setModel] = useState<string>("");
   const [presets, setPresets] = useState<Preset[]>([]);
   const [presetId, setPresetId] = useState<string>("");
@@ -337,11 +340,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [voice, setVoice] = useState<VoiceStatus | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const speakerRef = useRef<Speaker | null>(null);
+  const speakChatRef = useRef<string | null>(null);
+  useEffect(() => {
+    speakChatRef.current = activeId;
+  }, [activeId]);
   useEffect(() => {
     voiceApi.status().then(
       (v) => {
         setVoice(v);
-        if (v.tts !== "off") speakerRef.current = new Speaker(v.tts, (t, signal) => voiceApi.speak(t, signal), setSpeaking);
+        if (v.tts !== "off")
+          speakerRef.current = new Speaker(v.tts, (t, signal) => voiceApi.speak(t, signal, speakChatRef.current), setSpeaking);
       },
       () => setVoice(null),
     );
@@ -386,6 +394,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   // For the next new chat: temporary (no memory, not kept in history).
   const [temporary, setTemporary] = useState(false);
+  // For the next new chat: private (a local model only; nothing leaves the server).
+  const [privateNew, setPrivateNew] = useState(false);
   // The thinking mode picked for the next new chat (otherwise the personal default).
   const [newMode, setNewMode] = useState<ThinkingMode | null>(null);
   const chatMode: ThinkingMode = active?.mode ?? newMode ?? prefs.get<ThinkingMode>("chat.default_mode", "think");
@@ -508,6 +518,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       try {
         const m = await api.models();
         setModels(m.models);
+        setLocalModels(m.local ?? []);
+        setPrivateModel(m.private_model ?? null);
         setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
         await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions(), loadWatchNews()]);
@@ -612,6 +624,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setEditing(null);
     setSidebarOpen(false);
     setTemporary(false);
+    setPrivateNew(false);
   }
 
   // Keyboard shortcuts, as set in Settings, Keyboard (defaults: Ctrl/Cmd+Shift+O new chat,
@@ -651,6 +664,17 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  function togglePrivate() {
+    const on = !privateNew;
+    setPrivateNew(on);
+    if (on) {
+      setResearchOn(false);
+      if (privateModel && !localModels.includes(model)) setModel(privateModel);
+    } else if (!localModels.includes(serverDefault)) {
+      setModel(serverDefault);
+    }
+  }
+
   async function changeModel(id: string) {
     setModel(id);
     if (activeId) setActive(await api.patchChat(activeId, { model: id }));
@@ -685,9 +709,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   async function ensureChat(): Promise<string> {
     if (activeId) return activeId;
     const chat = await api.createChat({
-      model,
+      // A private chat takes only a local model; the server picks one if this isn't.
+      ...(!privateNew || localModels.includes(model) ? { model } : {}),
       ...(presetId ? { preset_id: presetId } : {}),
       ...(temporary ? { temporary: true } : {}),
+      ...(privateNew ? { private: true } : {}),
       ...(newMode ? { mode: newMode } : presetId ? {} : { mode: chatMode }),
     });
     setActiveId(chat.id);
@@ -915,7 +941,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       const patchDraft = (fn: (d: Message) => Message) =>
         setMessages((m) => m.map((x) => (x.id === draft.id ? fn(x) : x)));
       // Read the reply aloud sentence by sentence while it is still being written.
-      const speaker = speakerRef.current;
+      const speaker = isPrivate && voice?.tts === "server" ? null : speakerRef.current;
       const chunker = speaker && (opts.speak || readAloud) ? new SentenceChunker() : null;
       if (chunker) speaker?.stop();
 
@@ -1117,6 +1143,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
 
   const empty = messages.length === 0;
   const isTemporary = active ? active.temporary : temporary;
+  const isPrivate = active ? !!active.private : privateNew;
   const initial = (user.username[0] ?? "?").toUpperCase();
   const navBtn =
     "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white";
@@ -1322,6 +1349,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         : "text-zinc-300 hover:bg-white/5"
                     }`}
                   >
+                    {c.private && (
+                      <>
+                        <IconShield className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-emerald-300" />
+                        <span className="sr-only">Private: </span>
+                      </>
+                    )}
                     {c.title}
                   </button>
                   <button
@@ -1465,7 +1498,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             onChange={(e) => void changeModel(e.target.value)}
             className={`max-w-44 ${selectCls}`}
           >
-            {models.map((m) => (
+            {(isPrivate ? models.filter((m) => localModels.includes(m.id)) : models).map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>
@@ -1487,6 +1520,19 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           <div
             className={`mx-auto w-full max-w-3xl px-4 ${empty ? "flex flex-1 flex-col justify-end pb-4 pt-4" : "space-y-6 py-6"}`}
           >
+            {isPrivate && (
+              <p
+                data-testid="private-banner"
+                className="mb-4 flex items-start gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-left text-sm text-emerald-100"
+              >
+                <IconShield className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                <span>
+                  Private chat: answered only by {modelLabel(active?.model ?? privateModel)} on your own server. No
+                  cloud model, web, tools, connections, memory or sharing, and files you attach aren&apos;t sent
+                  for embedding.
+                </span>
+              </p>
+            )}
             {isTemporary && (
               <p
                 data-testid="temporary-banner"
@@ -1964,6 +2010,19 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   <span className={voice?.stt || research?.available ? "hidden sm:inline" : ""}>Temporary chat</span>
                 </button>
               )}
+              {!activeId && empty && privateModel && (
+                <button
+                  type="button"
+                  aria-pressed={privateNew}
+                  onClick={() => togglePrivate()}
+                  aria-label="Private chat"
+                  title={`Answered only by ${modelLabel(privateModel)} on your server: no cloud model, web, tools, connections or memory`}
+                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+                >
+                  <IconShield className="h-4 w-4" />
+                  <span className="hidden sm:inline">Private</span>
+                </button>
+              )}
               <select
                 aria-label="Thinking mode"
                 value={chatMode}
@@ -1978,7 +2037,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   </option>
                 ))}
               </select>
-              {research?.available && (
+              {research?.available && !isPrivate && (
                 <button
                   type="button"
                   aria-pressed={researchOn}
@@ -1992,7 +2051,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 </button>
               )}
               <span className="flex-1" />
-              {voice?.stt && (
+              {voice?.stt && !isPrivate && (
                 <VoiceControls
                   status={voice}
                   conversationId={activeId}

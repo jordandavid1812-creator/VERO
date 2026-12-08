@@ -41,6 +41,8 @@ class OpenAICompatProvider:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.name = endpoint.name
+        # On this machine or the owner's network: usable for Private chats, costs nothing.
+        self.local = endpoint.local
         self._endpoint = endpoint
         self._timeout = timeout
         self._transport = transport

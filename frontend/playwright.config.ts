@@ -92,6 +92,13 @@ export default defineConfig({
   ],
   webServer: [
     {
+      // A stand-in local model server (127.0.0.1 only) for Private chats.
+      command: `"${python}" -I "${path.join(backend, "tests", "local_model_server.py")}" 11439`,
+      url: "http://127.0.0.1:11439/v1/models",
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
       command: "uv run --directory ../backend python -m vero",
       url: "http://127.0.0.1:8000/healthz",
       reuseExistingServer: false,
@@ -108,6 +115,9 @@ export default defineConfig({
         VERO_MCP_CONFIG: mcpConfig,
         VERO_OBSIDIAN_VAULTS: `notes=${vaultDir}`,
         VERO_ENABLE_CODE_RUNNER: runnerImage ? "true" : "false",
+        VERO_OPENAI_COMPAT: JSON.stringify([
+          { name: "ollama", base_url: "http://127.0.0.1:11439/v1", models: ["llama3"], local: true },
+        ]),
         VERO_VOICE_STT: "fake",
         VERO_VOICE_TTS: "fake",
         // A dummy bot: pairing codes work; nothing here calls Telegram.

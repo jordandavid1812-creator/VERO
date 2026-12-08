@@ -171,6 +171,9 @@ class ModelOut(BaseModel):
 class ModelsOut(BaseModel):
     models: list[ModelOut]
     default: str | None
+    # Local models (usable for Private chats) and the one a new private chat gets.
+    local: list[str] = []
+    private_model: str | None = None
 
 
 # -- presets ------------------------------------------------------------------------------
@@ -208,6 +211,7 @@ class ChatCreate(In):
     model: ModelId | None = None
     preset_id: ObjId | None = None
     temporary: bool = False
+    private: bool = False
     mode: ThinkingMode | None = None
 
 
@@ -229,6 +233,7 @@ class ChatOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     temporary: bool = False
+    private: bool = False
     expires_at: datetime | None = None
     forked_from: str | None = None
     trust_code: bool = False

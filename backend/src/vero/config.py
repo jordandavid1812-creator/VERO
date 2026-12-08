@@ -6,10 +6,12 @@ Secrets are typed as SecretStr so they never appear in reprs or logs.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -29,6 +31,37 @@ class OpenAICompatEndpoint(BaseModel):
     base_url: str = Field(pattern=r"^https?://")
     models: list[str] = Field(min_length=1)
     api_key_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
+    # Runs on this machine or the owner's own network (Ollama, LM Studio...): usable for
+    # Private chats. Checked: the address must be local (see local_host).
+    local: bool = False
+
+    @field_validator("local")
+    @classmethod
+    def _local_address(cls, v: bool, info: Any) -> bool:
+        if v and not local_host(urlsplit(str(info.data.get("base_url", ""))).hostname or ""):
+            raise ValueError(
+                "a local endpoint must use a loopback or private address, or a single-label "
+                "or .local/.lan/.internal host name"
+            )
+        return v
+
+
+def local_host(host: str) -> bool:
+    """Is this host on this machine or a private network? IP literals must be loopback,
+    private or link-local; names must be localhost, a single label (a Docker or LAN host
+    such as "ollama") or end in .local, .lan, .internal or .home.arpa."""
+    host = host.strip("[]").lower().rstrip(".")
+    if not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return (
+            host == "localhost"
+            or "." not in host
+            or host.endswith((".localhost", ".local", ".lan", ".internal", ".home.arpa"))
+        )
+    return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
 class Settings(BaseSettings):
@@ -64,6 +97,9 @@ class Settings(BaseSettings):
     )
     default_model: str = "claude:claude-opus-5-5"
     openai_compat: Annotated[list[OpenAICompatEndpoint], NoDecode] = Field(default_factory=list)
+    # Private chats use this model ("<endpoint>:<model>" of a local endpoint); empty: the
+    # first model of the first local endpoint. No local endpoint: no Private chats.
+    private_model: str | None = None
     # Test-only deterministic provider. Never enable in production.
     enable_fake_provider: bool = False
 

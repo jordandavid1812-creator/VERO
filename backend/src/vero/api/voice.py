@@ -29,6 +29,16 @@ LIMITS = {"transcribe": (300, 600.0), "speak": (600, 600.0)}
 _recent: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
 
+def _not_private(request: Request, user_id: str, conversation_id: str | None) -> None:
+    """Speech services may be in the cloud: a private chat never uses them."""
+    if not conversation_id:
+        return
+    with request.app.state.db.session() as db:
+        conv = db.get(Conversation, conversation_id)
+        if conv is not None and conv.user_id == user_id and conv.private:
+            raise HTTPException(400, "Server voice isn't available in a private chat.")
+
+
 def _limit(user_id: str, what: str) -> None:
     count, window = LIMITS[what]
     q = _recent[(user_id, what)]
@@ -98,6 +108,7 @@ async def transcribe(
     v = request.app.state.voice
     if v.stt is None:
         raise HTTPException(404, "Speech to text is not set up on this server")
+    _not_private(request, user.id, conversation_id)
     _limit(user.id, "transcribe")
     data = await _body(request)
     try:
@@ -132,11 +143,15 @@ async def transcribe(
 
 @router.post("/speak")
 async def speak(
-    request: Request, body: SpeakIn, user: User = Depends(current_user)
+    request: Request,
+    body: SpeakIn,
+    conversation_id: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
+    user: User = Depends(current_user),
 ) -> StreamingResponse:
     v = request.app.state.voice
     if v.tts is None:
         raise HTTPException(404, "Server speech is not set up; the app uses on-device voices")
+    _not_private(request, user.id, conversation_id)
     _limit(user.id, "speak")
     text = speakable(body.text)
     if not text:

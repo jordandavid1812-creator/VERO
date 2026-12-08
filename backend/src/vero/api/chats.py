@@ -38,6 +38,7 @@ from vero.services.chat import (
     CompactionError,
     ConversationBusyError,
     ConversationNotFoundError,
+    PrivateUnavailableError,
     ResearchUnavailableError,
     get_owned_conversation,
 )
@@ -59,6 +60,7 @@ def _chat_out(c: Conversation) -> ChatOut:
         created_at=c.created_at,
         updated_at=c.updated_at,
         temporary=bool(c.temporary),
+        private=bool(c.private),
         expires_at=c.expires_at,
         forked_from=c.forked_from,
         trust_code=bool(c.trust_code),
@@ -123,6 +125,19 @@ def create_chat(
         or request.app.state.prefs.value(db, user, "chat.default_mode")
     )
     conv = Conversation(user_id=user.id, model=model, mode=mode, preset_id=body.preset_id)
+    if body.private:
+        # Answered only by a local model; chosen now and never changed.
+        local = reg.private_model(
+            body.model if body.model and reg.is_local(body.model) else None
+        ) or reg.private_model(request.app.state.settings.private_model)
+        if local is None:
+            raise HTTPException(
+                400, "Private chats need a local model, and none is set up on this server."
+            )
+        if body.model and not reg.is_local(body.model):
+            raise HTTPException(400, "A private chat can only use a local model.")
+        conv.private = True
+        conv.model = local
     if body.temporary:
         hours = request.app.state.settings.temporary_chat_hours
         conv.temporary = True
@@ -198,6 +213,8 @@ def patch_chat(
     if "model" in changes and changes["model"] is not None:
         if not request.app.state.registry.is_known(changes["model"]):
             raise HTTPException(400, "Unknown model")
+        if conv.private and not request.app.state.registry.is_local(changes["model"]):
+            raise HTTPException(400, "A private chat can only use a local model.")
         conv.model = changes["model"]
     if "preset_id" in changes:
         _check_preset(db, user, changes["preset_id"])
@@ -302,6 +319,7 @@ async def _turn_response(
         BranchError,
         HookBlocked,
         PromptError,
+        PrivateUnavailableError,
         ResearchUnavailableError,
     ) as exc:
         raise HTTPException(400, str(exc)) from None

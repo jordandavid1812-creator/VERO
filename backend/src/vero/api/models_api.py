@@ -16,4 +16,9 @@ def list_models(request: Request, _user: User = Depends(current_user)) -> Models
     default = request.app.state.settings.default_model
     if not reg.is_known(default):
         default = models[0].id if models else None
-    return ModelsOut(models=models, default=default)
+    return ModelsOut(
+        models=models,
+        default=default,
+        local=[m.id for m in reg.local_models()],
+        private_model=reg.private_model(request.app.state.settings.private_model),
+    )

@@ -40,6 +40,8 @@ export type Chat = {
   updated_at: string;
   // Temporary chat: no memory, not in the chat list or search, erased at expires_at.
   temporary?: boolean;
+  // Private chat: answered only by a local model; no tools, web, memory, sharing or cloud voice.
+  private?: boolean;
   expires_at?: string | null;
   // Chat this one was branched from ("Branch in new chat").
   forked_from?: string | null;
@@ -585,10 +587,20 @@ export const api = {
     request<Invite & { code: string }>("POST", "/api/admin/invites", { role }),
   revokeInvite: (id: string) => request<void>("DELETE", `/api/admin/invites/${id}`),
   logout: () => request<void>("POST", "/api/auth/logout"),
-  models: () => request<{ models: ModelInfo[]; default: string | null }>("GET", "/api/models"),
+  models: () =>
+    request<{ models: ModelInfo[]; default: string | null; local?: string[]; private_model?: string | null }>(
+      "GET",
+      "/api/models",
+    ),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   chat: (id: string) => request<ChatDetail>("GET", `/api/chats/${id}`),
-  createChat: (body: { model?: string; preset_id?: string; temporary?: boolean; mode?: ThinkingMode }) =>
+  createChat: (body: {
+    model?: string;
+    preset_id?: string;
+    temporary?: boolean;
+    private?: boolean;
+    mode?: ThinkingMode;
+  }) =>
     request<Chat>("POST", "/api/chats", body),
   patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id" | "mode" | "trust_code">>) =>
     request<Chat>("PATCH", `/api/chats/${id}`, body),
@@ -868,8 +880,9 @@ export const voiceApi = {
     if (!res.ok) throw new ApiError(res.status, await errorText(res));
     return (await res.json()) as { text: string; kept: boolean };
   },
-  async speak(text: string, signal: AbortSignal): Promise<ArrayBuffer> {
-    const res = await fetch("/api/voice/speak", {
+  async speak(text: string, signal: AbortSignal, conversationId?: string | null): Promise<ArrayBuffer> {
+    const q = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : "";
+    const res = await fetch(`/api/voice/speak${q}`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
       credentials: "same-origin",

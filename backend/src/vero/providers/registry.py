@@ -42,6 +42,23 @@ class ProviderRegistry:
                 return provider, info.model
         raise UnknownModelError(model_id)
 
+    def local_models(self) -> list[ModelInfo]:
+        """Models of providers marked local (on this machine or the owner's network)."""
+        return [
+            m for m in self.models() if getattr(self._providers[m.provider], "local", False) is True
+        ]
+
+    def private_model(self, wanted: str | None = None) -> str | None:
+        """The model Private chats use: `wanted` if it is local, else the first local
+        model; None when there is no local model (no Private chats)."""
+        local = [m.id for m in self.local_models()]
+        if wanted and wanted in local:
+            return wanted
+        return local[0] if local else None
+
+    def is_local(self, model_id: str) -> bool:
+        return any(m.id == model_id for m in self.local_models())
+
     def provider(self, name: str) -> ChatProvider:
         """The provider itself, unwrapped (tests and diagnostics)."""
         return self._providers[name]

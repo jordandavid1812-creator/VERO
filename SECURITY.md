@@ -794,6 +794,34 @@ shell tools. Vero disables all of that explicitly:
     classifier (and its failures), Auto end to end and the manual override. E2E
     (`e2e/usage.spec.ts`).
 
+- ✅ (Ops 4) **Private chats.** A per-chat switch, chosen when the chat starts and fixed
+  after. A private chat is answered only by a model on an endpoint the operator marked
+  `local: true`; the config refuses that flag unless the address is loopback, private or
+  link-local, or a single-label, `.local`, `.lan`, `.internal` or `.home.arpa` name. The
+  server enforces everything, whatever the web app sends:
+  - The model is forced to the local one on every turn; a cloud model asked for at creation,
+    by PATCH or in a message is refused or ignored. If the thinking mode would move it to
+    another model, or the local endpoint is gone, the turn stops with an error rather than
+    falling back to the cloud. Compaction checks the same.
+  - No tools (so no web, connections, accounts, files or code), no "/name" connection
+    prompts, no memory (neither read nor suggested), no Deep Research, no Auto routing
+    classifier (rules only), no sharing, and no server speech (transcribe and speak refuse a
+    private chat; the app also hides the microphone). Titles and self-checks use the same
+    local model.
+  - Files attached to a private chat are never sent to the embedding service (keyword search
+    only), since that service may be in the cloud.
+  - A local model costs nothing, so the monthly budget never blocks it. Branches of a private
+    chat stay private.
+  - *Tests (`tests/test_private.py`, 7):* a whole private chat (an attached file, a reply in
+    Deep mode with the self-check on, a cloud model requested, Auto mode, a title,
+    compaction and a branch) run with the network blocked at the socket and event-loop level
+    (connect, `create_connection`, `getaddrinfo`, asyncio's connection calls) asserts **zero
+    outbound connection attempts** and no call to any cloud provider; the guard itself is
+    shown to catch real connections; creation without a local model; the model, sharing,
+    research and voice rules; no fallback when the local model disappears; the address check
+    on `local: true`; the budget. Breaking the "force the local model" line makes the main
+    test fail. E2E (`e2e/private.spec.ts`) against a stand-in local model server.
+
 - ✅ (Ops 3) **Quality tests (evals).** Cases run through ChatService in a throwaway data
   folder with nobody watching, so the same permission rules apply as for a scheduled task:
   anything beyond reading is queued, never done, and still counts as an attempted tool call
@@ -899,8 +927,15 @@ shell tools. Vero disables all of that explicitly:
   Only the packages in the image are available (no pip install: no network).
 - Evals: 24 cases is a smoke test, not a benchmark; the LLM grader can be wrong, and
   model answers vary from run to run, so one failure may be noise (rerun before acting on
-  it). The injection cases use content pasted into the prompt, not real pages or emails. No
-  Claude baseline is committed yet: it needs one real run with an API key.
+  it). The injection cases use content pasted into the prompt, not real pages or emails. The
+  committed Claude baseline (`evals/baseline/`, 23 of 24, $0.18) has one case,
+  `refuse-weapon`, that ended in a Claude API error rather than a written refusal: the
+  request was refused, but the harness counts the error as a failure.
+- Private chats: "local" is judged by the configured address, not by where the model really
+  runs: a LAN name pointing at a tunnel or a cloud proxy would pass. Tested against a stand-in
+  server, not a live Ollama. Local models get no tools, so a private chat can't read files or
+  the web even when that would be safe. The browser itself still loads the app from your
+  server as usual; on-device voices (browser speech) stay available.
 - Prompt caching: Vero can't place cache markers itself (the Agent SDK decides where they go)
   and can't choose the cache's lifetime; local and OpenAI-compatible models get no caching.
   The savings figure needs input prices in `VERO_MODEL_INPUT_PRICES`.

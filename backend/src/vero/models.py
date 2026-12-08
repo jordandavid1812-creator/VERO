@@ -129,6 +129,10 @@ class Conversation(Base):
     expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+    # Private chat: answered only by a local model, with no tools, no memory, no sharing
+    # and no embeddings of its files (see services/chat.py). Chosen when the chat is
+    # created; it can't be changed afterwards.
+    private: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Message(Base):

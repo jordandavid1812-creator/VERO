@@ -27,7 +27,7 @@ from vero.knowledge.detect import UnsupportedFile, detect
 from vero.knowledge.embeddings import Embedder, EmbeddingError, from_blob, to_blob
 from vero.knowledge.images import ImageRejected, clean_image
 from vero.knowledge.parse import ParseError, run_parser
-from vero.models import Chunk, Document, KnowledgeBase
+from vero.models import Chunk, Conversation, Document, KnowledgeBase
 
 log = logging.getLogger("vero.knowledge")
 
@@ -227,6 +227,14 @@ class KnowledgeService:
                 if doc is None or doc.status != "processing":
                     return
                 kind, path = doc.kind, self.path_for(doc)
+                # A file attached to a private chat is never sent to the embedding
+                # service (it may be in the cloud): keyword search only.
+                private = bool(
+                    doc.conversation_id
+                    and db.scalar(
+                        select(Conversation.private).where(Conversation.id == doc.conversation_id)
+                    )
+                )
             s = self.settings
             ocr = s.ocr_enabled and kind in ("pdf", "image")
             try:
@@ -249,7 +257,7 @@ class KnowledgeService:
                 return
             vectors = None
             model = None
-            if self.embedder is not None and passages:
+            if self.embedder is not None and passages and not private:
                 try:
                     vectors = await self.embedder.embed([p.text for p in passages])
                     model = self.embedder.model

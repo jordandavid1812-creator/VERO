@@ -120,6 +120,10 @@ class ResearchUnavailableError(ValueError):
     pass
 
 
+class PrivateUnavailableError(ValueError):
+    """A private chat, and no local model to answer it."""
+
+
 class ConversationNotFoundError(LookupError):
     pass
 
@@ -275,9 +279,16 @@ class ChatService:
             # Operator rules for messages (hooks.json). A retry sends a message that
             # was already accepted.
             await self.hooks.run_prompt(content)  # HookBlocked
-        connection_prompt = await self._connection_prompt(
-            user_id, conversation_id, content, retry_of
-        )  # PromptError
+        private = self._is_private(user_id, conversation_id)
+        if private and research:
+            raise ResearchUnavailableError("Research isn't available in a private chat.")
+        # A connection's prompt comes from an outside server: not in a private chat
+        # (there "/name" is just text).
+        connection_prompt = None
+        if not private:
+            connection_prompt = await self._connection_prompt(
+                user_id, conversation_id, content, retry_of
+            )  # PromptError
         route = None
         if not research:
             route = await self._auto_route(
@@ -323,6 +334,10 @@ class ChatService:
         rest = content.strip()[len(command) + 1 :]
         return cast(str | None, await self.mcp.expand_prompt(role, command, rest))
 
+    def _is_private(self, user_id: str, conversation_id: str) -> bool:
+        with self.db.session() as db:
+            return bool(get_owned_conversation(db, user_id, conversation_id).private)
+
     async def _auto_route(
         self,
         user_id: str,
@@ -337,13 +352,15 @@ class ChatService:
             conv = get_owned_conversation(db, user_id, conversation_id)
             if conv.mode != "auto":
                 return None
-            model_id = conv.model
+            model_id, private = conv.model, conv.private
             if retry_of is not None:
                 content = self._retry_text(db, user_id, conversation_id, retry_of)
         checker = None
         models = self.registry.models()
-        if self.settings.router_model_check and any(
-            m.id == model_id and m.provider == "claude" for m in models
+        if (
+            self.settings.router_model_check
+            and not private
+            and any(m.id == model_id and m.provider == "claude" for m in models)
         ):
             with contextlib.suppress(UnknownModelError):
                 checker = self.registry.resolve(pick_model("quick", model_id, models))
@@ -386,6 +403,17 @@ class ChatService:
         with self.db.session() as db:
             conv = get_owned_conversation(db, user_id, conversation_id)
             model_id = model_id or conv.model
+            if conv.private:
+                # Only a local model answers a private chat, whatever was asked for.
+                keep = self.registry.is_local(conv.model)
+                local = self.registry.private_model(
+                    conv.model if keep else self.settings.private_model
+                )
+                if local is None:
+                    raise PrivateUnavailableError(
+                        "This chat is private, and no local model is set up on this server."
+                    )
+                model_id = local
             provider, local_model = self.registry.resolve(model_id)  # UnknownModelError
             msgs = list(
                 db.scalars(
@@ -445,16 +473,24 @@ class ChatService:
             )
             self_check_pref = str(user and self.prefs.value(db, user, "chat.self_check"))
             if tm.model_id != model_id:
+                if conv.private and not self.registry.is_local(tm.model_id):
+                    # Never leave the local model in a private chat, whatever the mode.
+                    raise PrivateUnavailableError(
+                        "This thinking mode would use a cloud model, which a private chat can't."
+                    )
                 provider, local_model = self.registry.resolve(tm.model_id)
             # Temporary chats neither use nor suggest memories.
             memory_on = (
                 self.settings.enable_memory
                 and bool(user and self.prefs.value(db, user, "memory.enabled"))
                 and not conv.temporary
+                and not conv.private
             )
             skills = usable_skills(db, user_id, self.settings)
             runtime = None
-            if getattr(provider, "supports_tools", False):
+            # No tools in a private chat: nothing that reads the web, an account or a
+            # connection, and nothing that writes.
+            if getattr(provider, "supports_tools", False) and not conv.private:
                 runtime = self._runtime(
                     db,
                     user_id,
@@ -1177,6 +1213,8 @@ class ChatService:
                 previous, upto = summary_info(conv, {m.id for m in path})
                 shown = _turns(path, upto)
                 model_id = conv.model
+                if conv.private and not self.registry.is_local(model_id):
+                    raise CompactionError("This private chat's local model isn't available.")
             turns = [
                 ChatTurn(role=m.role, content=_with_attachment_note(m))  # type: ignore[arg-type]
                 for m in shown
@@ -1226,6 +1264,7 @@ class ChatService:
                 # A branch of a temporary chat is temporary too, and expires with it.
                 temporary=conv.temporary,
                 expires_at=conv.expires_at,
+                private=conv.private,  # and a branch of a private chat stays private
                 forked_from=conv.id,
             )
             db.add(new)

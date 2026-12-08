@@ -62,6 +62,8 @@ def create_share(
         conv = get_owned_conversation(db, user.id, cid)
     except ConversationNotFoundError:
         raise HTTPException(404, "Chat not found") from None
+    if conv.private:
+        raise HTTPException(400, "Private chats can't be shared.")
     try:
         made = shares.create(db, _prefs(request), user, conv, body.days)
     except shares.ShareNotFound:

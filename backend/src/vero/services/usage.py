@@ -235,6 +235,9 @@ class MeteredProvider:
 
     def _budget_gate(self) -> tuple[str | None, ModelInfo | None, Budget]:
         """(why it's blocked or None, model to use instead or None, the budget)."""
+        if getattr(self._inner, "local", False) is True:
+            # A local model costs nothing: the budget never stops it (Private chats).
+            return None, None, Budget(0.0, 0.0, 0, "stop")
         b = self._meter.budget()
         if b.state != "over":
             return None, None, b
