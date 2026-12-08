@@ -109,6 +109,21 @@ class Settings(BaseSettings):
     enable_code_runner: bool = False
     # Artifacts: documents, tables, charts, diagrams and HTML apps beside the chat.
     enable_artifacts: bool = True
+    # Voice. Speech to text needs a server (nothing is sent to a browser vendor's cloud):
+    # "openai" is any OpenAI-compatible /audio/transcriptions endpoint (OpenAI, Groq, or a
+    # local faster-whisper / Speaches server). Text to speech: "browser" uses only voices that
+    # run on the device; "openai" any /audio/speech endpoint (OpenAI, Kokoro-FastAPI,
+    # Speaches/Piper). "fake" is for tests and needs enable_fake_provider.
+    voice_stt: Literal["off", "openai", "fake"] = "off"
+    voice_stt_url: str = "https://api.openai.com/v1"
+    voice_stt_model: str = "whisper-1"
+    voice_stt_api_key: SecretStr | None = None
+    voice_tts: Literal["off", "browser", "openai", "fake"] = "browser"
+    voice_tts_url: str = "https://api.openai.com/v1"
+    voice_tts_model: str = "tts-1"
+    voice_tts_voice: str = "alloy"
+    voice_tts_api_key: SecretStr | None = None
+    voice_max_seconds: int = Field(default=120, ge=5, le=600)
     code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     code_timeout_seconds: int = Field(default=60, ge=5, le=600)
     code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")

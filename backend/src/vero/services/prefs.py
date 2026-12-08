@@ -145,6 +145,16 @@ REGISTRY: dict[str, Pref] = {
             "On: saved at once (never after Vero read a web page or document).",
         ),
         Pref(
+            "voice.read_aloud", "bool", False, "Read replies aloud", "Voice",
+            "Vero speaks its replies as they arrive. Tap the speaker or start talking to "
+            "interrupt.",
+        ),
+        Pref(
+            "voice.keep_recordings", "bool", False, "Keep voice recordings", "Voice",
+            "Off: what you say is turned into text and the recording is thrown away at once. "
+            "On: recordings are kept with the chat (deleted with it).",
+        ),
+        Pref(
             "shortcuts.enabled", "bool", True, "Keyboard shortcuts", "Keyboard",
         ),
         Pref(

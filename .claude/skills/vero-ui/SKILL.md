@@ -66,7 +66,8 @@ or swap it for another mark.
    - The focus ring is global (`:focus-visible`); don't remove outlines.
    - Touch targets are at least 36 px (the composer buttons are 40 px).
 7. **Honest UI.** Don't draw controls for features that don't exist, such as a
-   microphone or thumbs up and down. Trust cues must be true, for example
+   thumbs up and down. The mic button shows only when the server has speech to text
+   (`VERO_VOICE_STT`). Trust cues must be true, for example
    "Self-hosted" (chats are stored on your server) and never "fully offline" while a
    cloud model is selected.
 8. **Mobile.**

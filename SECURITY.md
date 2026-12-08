@@ -552,6 +552,32 @@ shell tools. Vero disables all of that explicitly:
     `test_bad_files_are_refused`, `test_images_are_private_and_stored_under_random_names`,
     `test_pdfs_go_to_the_model_as_documents`, `test_claude_receives_document_and_image_blocks`.
 
+- ✅ (Interaction 1) **Voice.**
+  - The microphone opens only when the user presses the mic button or turns hands-free on,
+    and is closed (tracks stopped) when push-to-talk ends or hands-free is turned off. The
+    app's Permissions-Policy allows the microphone for Vero's own origin only
+    (`microphone=(self)`), never for frames (artifacts can't ask for it).
+  - Recordings stay in memory: checked (allowed type, magic bytes that match, at most 10 MB,
+    WAV at most `VERO_VOICE_MAX_SECONDS`), sent to the operator's speech service, and dropped.
+    They are kept (in the database, deleted with the chat or account) only if the user turns
+    on "Keep voice recordings"; live (partial) transcripts are never kept.
+  - Speech to text never uses the browser's built-in recognition (in Chrome that sends audio
+    to Google); only the server's configured service. Reading aloud in the browser uses only
+    on-device voices (`localService`), so reply text doesn't go to a browser vendor.
+  - POSTs need a session and CSRF token; per-user rate limits; provider errors are reported
+    without keys or raw responses; the test providers need the test switch.
+  - Barge-in: talking while Vero speaks (hands-free) or pressing the mic stops the speech and
+    the reply being written. Detection needs a louder signal while Vero is speaking, and the
+    browser's echo cancellation is on, so Vero's own voice isn't taken as the user's.
+  - *Tests (`tests/test_voice.py`, mocked providers):*
+    `test_recording_becomes_text_and_is_not_kept`,
+    `test_recordings_are_kept_only_when_the_user_asks`, `test_bad_recordings_are_refused`,
+    `test_voice_needs_a_session_and_csrf`, `test_off_unless_configured`,
+    `test_speech_streams_audio`, `test_a_failing_speech_service_is_an_error_not_a_silent_stream`,
+    `test_openai_compatible_requests_and_no_key_in_errors`. E2E (`e2e/voice.spec.ts`, a fake
+    microphone playing a recorded sound): live transcript, send, spoken reply, interruption by
+    tap, and hands-free speech detection with interruption by talking.
+
 - ✅ (Interaction 3) **Artifacts (documents, tables, charts, diagrams, HTML apps).**
   - Markdown, tables (CSV) and charts (a strict JSON shape, unknown fields refused) are
     drawn by the app itself: Markdown without images or raw HTML, charts as SVG from numbers.
@@ -748,6 +774,11 @@ shell tools. Vero disables all of that explicitly:
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
   converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude
   rasterizes PDF pages itself; non-Claude models get the PDF's text only.
+- Voice: transcripts are whole-recording requests (a live transcript re-sends the recording
+  so far every 2.5 s), not a streaming speech API, so the first words show after a couple of
+  seconds. Speech detection is energy-based: loud background noise can start or end a turn
+  early (push to talk avoids that). With `VERO_VOICE_TTS=browser`, browsers without an
+  on-device voice stay silent. Hands-free needs the page open and in front on phones.
 - Artifacts: the frame is served from Vero's own host with an opaque (sandboxed) origin,
   not a separate domain; a separate artifacts domain would add a second, browser-enforced
   boundary. CSP can't stop WebRTC, so an HTML app could in theory send data through a STUN

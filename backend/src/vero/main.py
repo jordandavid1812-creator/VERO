@@ -33,6 +33,7 @@ from vero.api import (
     tasks,
     telegram,
     tools_api,
+    voice,
     watchers,
 )
 from vero.config import Settings, get_settings
@@ -56,6 +57,7 @@ from vero.services.tasks import TaskRunner
 from vero.services.telegram import TelegramService
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
 from vero.services.watchers import WatchRunner
+from vero.voice import build_voice
 
 HOOKS_WATCH_SECONDS = 3.0
 
@@ -181,6 +183,7 @@ def create_app(
     app.state.watchers = WatchRunner(db, settings)
     app.state.sync = SyncRunner(db, settings, app.state.knowledge, app.state.secret_box)
     app.state.telegram = TelegramService(db, settings, app.state.chat)
+    app.state.voice = build_voice(settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -213,6 +216,7 @@ def create_app(
     app.include_router(sync.router)
     app.include_router(telegram.router)
     app.include_router(artifacts.router)
+    app.include_router(voice.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

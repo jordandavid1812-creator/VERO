@@ -833,6 +833,38 @@ export type TurnTarget =
   | { kind: "retry"; messageId: number };
 
 /** POST a message and parse the text/event-stream reply incrementally. */
+export type VoiceStatus = { stt: boolean; tts: "off" | "browser" | "server"; max_seconds: number; keep_recordings: boolean; read_aloud: boolean };
+
+export const voiceApi = {
+  status: () => request<VoiceStatus>("GET", "/api/voice"),
+  /** A WAV recording to text. partial: a live transcript of a recording still going on. */
+  async transcribe(audio: Blob, opts: { conversationId?: string | null; partial?: boolean; signal?: AbortSignal } = {}) {
+    const q = new URLSearchParams();
+    if (opts.conversationId) q.set("conversation_id", opts.conversationId);
+    if (opts.partial) q.set("partial", "true");
+    const res = await fetch(`/api/voice/transcribe?${q}`, {
+      method: "POST",
+      headers: { "content-type": audio.type || "audio/wav", "x-csrf-token": csrfToken() },
+      credentials: "same-origin",
+      body: audio,
+      signal: opts.signal,
+    });
+    if (!res.ok) throw new ApiError(res.status, await errorText(res));
+    return (await res.json()) as { text: string; kept: boolean };
+  },
+  async speak(text: string, signal: AbortSignal): Promise<ArrayBuffer> {
+    const res = await fetch("/api/voice/speak", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
+      credentials: "same-origin",
+      body: JSON.stringify({ text }),
+      signal,
+    });
+    if (!res.ok) throw new ApiError(res.status, await errorText(res));
+    return res.arrayBuffer();
+  },
+};
+
 export async function streamMessage(
   chatId: string,
   content: string,

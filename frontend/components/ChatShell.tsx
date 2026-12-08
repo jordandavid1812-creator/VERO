@@ -14,6 +14,8 @@ import {
   api,
   ApiError,
   streamMessage,
+  voiceApi,
+  type VoiceStatus,
   fileUrl,
   uploadFile,
   type Artifact,
@@ -48,6 +50,8 @@ import { comboOf, DEFAULT_SHORTCUTS, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import ArtifactPanel, { ARTIFACT_REF } from "./ArtifactPanel";
+import VoiceControls from "./VoiceControls";
+import { SentenceChunker, Speaker } from "@/lib/voice";
 import Orb from "./Orb";
 import {
   IconArrowDown,
@@ -284,6 +288,22 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [helpOpen, setHelpOpen] = useState(false);
   const prefs = usePrefs();
   const enterToSend = prefs.get("chat.enter_to_send", true);
+  // Voice mode: what the server offers, and the speaker that reads replies aloud.
+  const readAloud = prefs.get("voice.read_aloud", false);
+  const [voice, setVoice] = useState<VoiceStatus | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const speakerRef = useRef<Speaker | null>(null);
+  useEffect(() => {
+    voiceApi.status().then(
+      (v) => {
+        setVoice(v);
+        if (v.tts !== "off") speakerRef.current = new Speaker(v.tts, (t, signal) => voiceApi.speak(t, signal), setSpeaking);
+      },
+      () => setVoice(null),
+    );
+    return () => speakerRef.current?.stop();
+  }, []);
+  const stopSpeaking = useCallback(() => speakerRef.current?.stop(), []);
   const preferredModel = prefs.get<string | null>("chat.default_model", null);
   const stepsOpen = prefs.get<string>("chat.tool_steps", "collapsed") === "expanded";
   const shortcutsOn = prefs.get("shortcuts.enabled", true);
@@ -351,6 +371,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }, []);
   useEffect(() => {
+    speakerRef.current?.stop();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setOpenArtifact(null);
     setAskArtifact(null);
@@ -662,10 +683,29 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
+  /** What the user said, as text: sent at once, and the reply is spoken. */
+  async function sendSpoken(text: string) {
+    if (sending || reading || uploading) return;
+    const files = pending.filter((d) => d.status === "ready");
+    await runTurn({
+      content: text,
+      attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
+      target: { kind: "continue" },
+      keep: messages,
+      artifactId: askArtifact?.id,
+      speak: true,
+      onStarted: () => {
+        setPending([]);
+        setAskArtifact(null);
+      },
+    });
+  }
+
   async function send(e?: FormEvent) {
     e?.preventDefault();
     const content = input.trim();
     if (!content || sending || reading || uploading) return;
+    if (readAloud) speakerRef.current?.unlock(); // a click: the browser allows sound now
     const files = pending.filter((d) => d.status === "ready");
     await runTurn({
       content,
@@ -765,6 +805,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     target: TurnTarget;
     keep: Message[];
     artifactId?: string;
+    speak?: boolean;
     onStarted?: () => void;
   }) {
     if (sending) return;
@@ -794,13 +835,20 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       abortRef.current = ctrl;
       const patchDraft = (fn: (d: Message) => Message) =>
         setMessages((m) => m.map((x) => (x.id === draft.id ? fn(x) : x)));
+      // Read the reply aloud sentence by sentence while it is still being written.
+      const speaker = speakerRef.current;
+      const chunker = speaker && (opts.speak || readAloud) ? new SentenceChunker() : null;
+      if (chunker) speaker?.stop();
 
       await streamMessage(
         chatId,
         opts.content,
         model,
         (ev) => {
-          if (ev.event === "delta") patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
+          if (ev.event === "delta") {
+            patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
+            if (chunker) speaker?.say(chunker.push(ev.data.text));
+          }
           else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null }));
           else if (ev.event === "checking") {
             patchDraft((d) => ({ ...d, checking: true }));
@@ -810,6 +858,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           else if (ev.event === "reasoning")
             patchDraft((d) => ({ ...d, reasoning: d.reasoning ? `${d.reasoning}\n\n${ev.data.text}` : ev.data.text }));
           else if (ev.event === "done") {
+            if (chunker) speaker?.say(chunker.flush());
             patchDraft((d) => ({
               ...d,
               id: ev.data.message_id,
@@ -1654,6 +1703,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           onDrop={onDrop}
           className={`mx-auto w-full max-w-3xl px-3 pt-2 ${empty ? "pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}
         >
+          {speaking && (
+            <div role="status" className="mb-2 flex items-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100" data-testid="speaking">
+              <span className="loader-dots" aria-hidden="true" />
+              <span className="flex-1">Vero is speaking.{voice?.stt ? " Start talking or tap Stop to interrupt." : ""}</span>
+              <button type="button" onClick={stopSpeaking} className="rounded-lg px-2 py-0.5 font-medium hover:bg-white/10">
+                Stop speaking
+              </button>
+            </div>
+          )}
           {askArtifact && (
             <div className="mb-2 flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-100" data-testid="ask-artifact">
               <IconFile className="h-3.5 w-3.5" />
@@ -1705,7 +1763,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </ul>
           )}
           <div
-            className={`vero-composer rounded-[1.6rem] p-2 ${dragOver ? "border-violet-400! ring-4 ring-violet-500/25" : ""}`}
+            className={`vero-composer relative rounded-[1.6rem] p-2 ${dragOver ? "border-violet-400! ring-4 ring-violet-500/25" : ""}`}
           >
             <input
               ref={fileRef}
@@ -1791,11 +1849,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   type="button"
                   aria-pressed={temporary}
                   onClick={() => setTemporary((t) => !t)}
+                  aria-label="Temporary chat"
                   title="A chat that doesn't use memory, isn't kept in your history and is erased after a day"
-                  className="vero-chip inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm text-zinc-300"
+                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
                 >
                   <IconGhost className="h-4 w-4" />
-                  Temporary chat
+                  <span className={voice?.stt ? "hidden sm:inline" : ""}>Temporary chat</span>
                 </button>
               )}
               <select
@@ -1813,6 +1872,21 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 ))}
               </select>
               <span className="flex-1" />
+              {voice?.stt && (
+                <VoiceControls
+                  status={voice}
+                  conversationId={activeId}
+                  disabled={sending}
+                  speaking={speaking}
+                  interruptible={speaking || sending}
+                  onTranscript={(t) => void sendSpoken(t)}
+                  onInterrupt={() => {
+                    stopSpeaking();
+                    abortRef.current?.abort();
+                  }}
+                  onError={(m) => setError(m)}
+                />
+              )}
               <span className="hidden text-[11px] text-zinc-500 md:inline">
                 {enterToSend
                   ? "Enter to send · Shift+Enter for a new line"

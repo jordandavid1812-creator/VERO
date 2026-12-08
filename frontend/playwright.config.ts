@@ -35,6 +35,35 @@ fs.mkdirSync(path.join(vaultDir, "Projects"), { recursive: true });
 fs.writeFileSync(path.join(vaultDir, "Inbox.md"), ["# Inbox", "Buy seeds.", ""].join("\n"));
 fs.writeFileSync(path.join(vaultDir, "Projects", "Garden.md"), ["# Garden", "Plant tomatoes in May.", ""].join("\n"));
 
+// The fake microphone plays this on a loop: 1 s quiet, 1.6 s of a voice-like sound (a
+// harmonic tone at syllable rate), 1.4 s quiet. Enough for speech detection to start and end.
+const micFile = path.join(dataDir, "fake-mic.wav");
+{
+  const rate = 16_000;
+  const n = rate * 4;
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + n * 2, 4);
+  buf.write("WAVEfmt ", 8);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const voiced = t >= 1 && t < 2.6;
+    const env = voiced ? 0.55 + 0.45 * Math.sin(2 * Math.PI * 4 * t) : 0;
+    const v = [150, 300, 450, 600, 900].reduce((acc, f, k) => acc + Math.sin(2 * Math.PI * f * t + k) / (k + 1), 0);
+    buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, env * v * 0.35)) * 32767), 44 + i * 2);
+  }
+  fs.writeFileSync(micFile, buf);
+}
+
 // The code runner is tested only where its image has been built (it is never pulled).
 const runnerImage = spawnSync("docker", ["image", "inspect", "vero-python-runner:1"], { stdio: "ignore" }).status === 0;
 
@@ -47,6 +76,15 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:3000",
     trace: "retain-on-failure",
+    // A fake microphone (no prompt) and sound allowed without a click, for the voice tests.
+    launchOptions: {
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+        `--use-file-for-fake-audio-capture=${micFile}`,
+        "--autoplay-policy=no-user-gesture-required",
+      ],
+    },
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
@@ -70,6 +108,8 @@ export default defineConfig({
         VERO_MCP_CONFIG: mcpConfig,
         VERO_OBSIDIAN_VAULTS: `notes=${vaultDir}`,
         VERO_ENABLE_CODE_RUNNER: runnerImage ? "true" : "false",
+        VERO_VOICE_STT: "fake",
+        VERO_VOICE_TTS: "fake",
         // A dummy bot: pairing codes work; nothing here calls Telegram.
         VERO_TELEGRAM_BOT_TOKEN: "123456789:e2e_dummy_token_not_real_000000000",
         VERO_TELEGRAM_WEBHOOK_SECRET: "e2e_webhook_secret_0123456789abcdef",
