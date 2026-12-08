@@ -69,9 +69,10 @@ from vero.services.compaction import (
     transcript,
 )
 from vero.services.memory import get_memory, list_memories, memory_block
-from vero.services.modes import turn_mode
+from vero.services.modes import pick_model, turn_mode
 from vero.services.prefs import Prefs
 from vero.services.research import RESEARCH_TOOLS
+from vero.services.router import Route, classify
 from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
 
 # parent_id value for "continue the branch being shown" (message ids are positive).
@@ -180,6 +181,15 @@ def get_owned_conversation(db: Session, user_id: str, conversation_id: str) -> C
     return conv
 
 
+def _feature(research: bool, unattended: Unattended | None) -> str:
+    """What a turn is for, in the usage records."""
+    if research:
+        return "research"
+    if unattended is not None:
+        return "task" if unattended.task_id else "telegram"
+    return "chat"
+
+
 def redact_obj(value: Any) -> Any:
     """Redact secrets in every string inside a JSON-like value."""
     if isinstance(value, str):
@@ -268,6 +278,11 @@ class ChatService:
         connection_prompt = await self._connection_prompt(
             user_id, conversation_id, content, retry_of
         )  # PromptError
+        route = None
+        if not research:
+            route = await self._auto_route(
+                user_id, conversation_id, content, len(attachment_ids or []), retry_of
+            )
         prep = self._prepare(
             user_id,
             conversation_id,
@@ -281,6 +296,7 @@ class ChatService:
             only_tools=only_tools,
             artifact_id=artifact_id,
             research=research,
+            route=route,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
@@ -306,6 +322,32 @@ class ChatService:
             role = user.role
         rest = content.strip()[len(command) + 1 :]
         return cast(str | None, await self.mcp.expand_prompt(role, command, rest))
+
+    async def _auto_route(
+        self,
+        user_id: str,
+        conversation_id: str,
+        content: str,
+        attachments: int,
+        retry_of: int | None,
+    ) -> Route | None:
+        """Auto mode's choice for this message (services/router.py); None if the chat
+        isn't on Auto. The fastest model of a Claude chat settles unclear cases."""
+        with self.db.session() as db:
+            conv = get_owned_conversation(db, user_id, conversation_id)
+            if conv.mode != "auto":
+                return None
+            model_id = conv.model
+            if retry_of is not None:
+                content = self._retry_text(db, user_id, conversation_id, retry_of)
+        checker = None
+        models = self.registry.models()
+        if self.settings.router_model_check and any(
+            m.id == model_id and m.provider == "claude" for m in models
+        ):
+            with contextlib.suppress(UnknownModelError):
+                checker = self.registry.resolve(pick_model("quick", model_id, models))
+        return await classify(content, attachments, checker, StorageScope(user_id, conversation_id))
 
     @staticmethod
     def _retry_text(db: Session, user_id: str, conversation_id: str, retry_of: int) -> str:
@@ -335,6 +377,7 @@ class ChatService:
         only_tools: list[str] | None = None,
         artifact_id: str | None = None,
         research: bool = False,
+        route: Route | None = None,
     ) -> dict[str, Any]:
         if research:
             if not self.settings.enable_research or unattended is not None:
@@ -393,7 +436,7 @@ class ChatService:
             # The chat's thinking mode may move a Claude chat to a faster or stronger model.
             show_reasoning = bool(user and self.prefs.value(db, user, "chat.show_reasoning"))
             tm = turn_mode(
-                conv.mode,
+                route.mode if route is not None else conv.mode,
                 model_id,
                 self.registry.models(),
                 max_budget_usd=self.settings.max_budget_usd,
@@ -545,6 +588,7 @@ class ChatService:
                 "previous_summary": summary,
                 "base_extra": base_extra,
                 "research": research,
+                "route": route.label() if route is not None else None,
                 "needs_title": not conv.temporary
                 and not conv.title_generated
                 and conv.id not in self._titles_pending,
@@ -556,13 +600,14 @@ class ChatService:
                     resume_session_id=resume,
                     max_turns=self.settings.max_turns,
                     max_budget_usd=tm.max_budget_usd,
-                    scope=StorageScope(user_id, conv.id),
+                    scope=StorageScope(user_id, conv.id, _feature(research, unattended)),
                     runtime=runtime,
                     images=images,
                     documents=documents,
                     system_extra=system_extra,
                     thinking=tm.thinking,
                     effort=tm.effort,
+                    route=route.label() if route is not None else None,
                 ),
             }
 
@@ -741,6 +786,7 @@ class ChatService:
                     "user_message_id": prep["user_message_id"],
                     "model": prep["model_id"],
                     "mode": prep["mode"],
+                    "route": prep.get("route"),
                 },
             }
             if prep.get("research"):
@@ -782,7 +828,7 @@ class ChatService:
                                 prep["local_model"],
                                 prep["user_content"],
                                 text,
-                                StorageScope(user_id, cid),
+                                StorageScope(user_id, cid, "self_check"),
                                 left,
                             )
                             if check.cost_usd:
@@ -808,6 +854,8 @@ class ChatService:
                                 "sources": _sources(request),
                                 "memory_proposals": _proposals(request),
                                 "graph_proposals": _proposals(request, "graph_proposals"),
+                                "route": prep.get("route"),
+                                "budget": self._budget_notice(),
                             },
                         }
                         if prep["needs_title"]:
@@ -935,7 +983,7 @@ class ChatService:
             prep["provider"],
             prep["local_model"],
             rt,
-            StorageScope(user_id, prep["conversation_id"]),
+            StorageScope(user_id, prep["conversation_id"], "research"),
             limits,
             queue.put_nowait,
         )
@@ -1025,6 +1073,7 @@ class ChatService:
                 mode=prep.get("mode"),
                 reasoning="\n\n".join(prep.get("reasoning") or []) or None,
                 check=prep.get("check") if status == "complete" else None,
+                route=prep.get("route"),
             )
             db.add(msg)
             db.flush()
@@ -1063,7 +1112,7 @@ class ChatService:
                     local_model,
                     SUMMARY_SYSTEM_PROMPT,
                     transcript(previous, turns),
-                    StorageScope(user_id, cid),
+                    StorageScope(user_id, cid, "compaction"),
                 ),
                 timeout=SUMMARY_TIMEOUT_SECONDS,
             )
@@ -1240,7 +1289,7 @@ class ChatService:
             prompt = f"User: {first_user[:2000]}\n\nAssistant: {reply[:1000]}"
             result = await asyncio.wait_for(
                 provider.complete(
-                    local_model, TITLE_SYSTEM_PROMPT, prompt, StorageScope(user_id, cid)
+                    local_model, TITLE_SYSTEM_PROMPT, prompt, StorageScope(user_id, cid, "title")
                 ),
                 timeout=60,
             )
@@ -1261,6 +1310,14 @@ class ChatService:
             if cost:
                 conv.total_cost_usd = (conv.total_cost_usd or 0.0) + cost
             db.commit()
+
+    def _budget_notice(self) -> dict[str, Any] | None:
+        """The month's budget, when it is near or past its limit (shown under the reply)."""
+        meter = self.registry.meter
+        if meter is None:
+            return None
+        b = meter.budget()
+        return b.as_dict() if b.state in ("warn", "over") else None
 
     def busy_conversations(self) -> set[str]:
         """Chats with a reply in progress (not to be deleted mid-stream)."""

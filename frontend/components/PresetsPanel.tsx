@@ -120,6 +120,7 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
               onChange={(e) => setDraft({ ...draft, mode: e.target.value as ThinkingMode | "" })}
             >
               <option value="">Your default thinking mode</option>
+              <option value="auto">Auto</option>
               <option value="quick">Quick</option>
               <option value="think">Think</option>
               <option value="deep">Deep</option>

@@ -45,6 +45,7 @@ import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import GraphPanel from "./GraphPanel";
 import TasksPanel from "./TasksPanel";
 import WatchersPanel from "./WatchersPanel";
+import UsagePanel from "./UsagePanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import { NotificationsBell, refreshNotifications } from "./Notifications";
@@ -64,6 +65,7 @@ import {
   IconBranch,
   IconChevron,
   IconClock,
+  IconChart,
   IconEye,
   IconGraph,
   IconLayers,
@@ -208,6 +210,7 @@ function Versions({ m, onPick, disabled }: { m: Message; onPick: (id: number) =>
 }
 
 const MODES: { id: ThinkingMode; label: string; hint: string }[] = [
+  { id: "auto", label: "Auto", hint: "Vero picks Quick, Think or Deep for each message (simple ones cost less)" },
   { id: "quick", label: "Quick", hint: "Fast answers: the quickest model, no extended thinking" },
   { id: "think", label: "Think", hint: "Thinks before answering, on the model you picked" },
   { id: "deep", label: "Deep", hint: "The strongest model thinks longer and checks its answer (costs more)" },
@@ -369,6 +372,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [graphOpen, setGraphOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [watchersOpen, setWatchersOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   // Things watchers noticed that haven't been read yet (the sidebar badge).
   const [watchNews, setWatchNews] = useState(0);
   // Actions scheduled tasks asked to take, waiting for approval (the sidebar badge).
@@ -577,6 +581,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     if (chat && /^[A-Za-z0-9_-]{1,64}$/.test(chat)) void openChat(chat).catch(() => setError("That chat isn't there any more."));
     else if (panel === "tasks") setTasksOpen(true);
     else if (panel === "watchers") setWatchersOpen(true);
+    else if (panel === "usage") setUsageOpen(true);
   }
   // A clicked push notification opens /?chat=… or /?panel=….
   const linkHandled = useRef(false);
@@ -923,7 +928,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
             if (chunker) speaker?.say(chunker.push(ev.data.text));
           }
-          else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null }));
+          else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null, route: ev.data.route ?? null }));
           else if (ev.event === "checking") {
             patchDraft((d) => ({ ...d, checking: true }));
             setAnnounce("Vero is checking its answer.");
@@ -941,6 +946,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               sources: ev.data.sources ?? [],
             }));
             setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
+            const b = ev.data.budget;
+            if (b && b.state !== "ok" && b.state !== "off")
+              setNotice(
+                b.state === "over"
+                  ? `This month's model budget is used up (${b.percent}%).`
+                  : `This month's model spend is at ${b.percent}% of the budget.`,
+              );
             if (ev.data.graph_proposals?.length) void loadGraph();
             if (ev.data.memory_proposals?.length) {
               void loadMemories();
@@ -1237,6 +1249,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 {watchNews}
               </span>
             )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setUsageOpen(true);
+            }}
+            className={navBtn}
+          >
+            <IconChart className="h-4.5 w-4.5 text-violet-300" />
+            Usage and cost
           </button>
           <button
             onClick={() => {
@@ -1695,7 +1717,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         )}
                         <Versions m={m} onPick={(id) => void showVersion(id)} disabled={sending} />
                         <span>{modelLabel(m.model)}</span>
-                        {m.mode && m.mode !== "think" && <span>· {MODES.find((x) => x.id === m.mode)?.label}</span>}
+                        {m.route ? (
+                          <span title={`Auto mode chose this: ${m.route.replace(/^auto: /, "")}`}>
+                            · Auto: {MODES.find((x) => x.id === m.mode)?.label}
+                          </span>
+                        ) : (
+                          m.mode && m.mode !== "think" && <span>· {MODES.find((x) => x.id === m.mode)?.label}</span>
+                        )}
                         {m.cost_usd ? <span>· {money(m.cost_usd)}</span> : null}
                         {m.status !== "streaming" && clock(m.created_at) && <span>· {clock(m.created_at)}</span>}
                         {m.status === "stopped" && <span className="text-amber-300/80">· stopped</span>}
@@ -2077,6 +2105,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       )}
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
       {graphOpen && <GraphPanel onClose={() => setGraphOpen(false)} onChanged={() => void loadGraph()} />}
+      {usageOpen && (
+        <UsagePanel
+          onClose={() => setUsageOpen(false)}
+          onOpenChat={(id) => {
+            setUsageOpen(false);
+            void openChat(id).catch(() => setError("That chat isn't there any more."));
+          }}
+        />
+      )}
       {watchersOpen && (
         <WatchersPanel
           onClose={() => {

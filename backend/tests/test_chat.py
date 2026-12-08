@@ -28,7 +28,7 @@ def send(
 
 
 def fake(app: FastAPI) -> FakeProvider:
-    provider, _ = app.state.registry.resolve("fake:echo")
+    provider = app.state.registry.provider("fake")
     assert isinstance(provider, FakeProvider)
     return provider
 

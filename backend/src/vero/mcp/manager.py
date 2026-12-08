@@ -1191,7 +1191,7 @@ class McpManager:
                     local_model,
                     sys_text,
                     prompt,
-                    scope=StorageScope(caller.user_id, caller.conversation_id),
+                    scope=StorageScope(caller.user_id, caller.conversation_id, "mcp"),
                     max_budget_usd=money,
                 )
         except Exception as exc:

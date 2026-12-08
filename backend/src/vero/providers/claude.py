@@ -457,7 +457,11 @@ class ClaudeProvider:
                 if type(msg).__name__ == "ResultMessage":
                     if msg.is_error:
                         raise RuntimeError(f"completion failed: {msg.subtype}")
-                    return Completion(text=msg.result or "", cost_usd=msg.total_cost_usd)
+                    return Completion(
+                        text=msg.result or "",
+                        cost_usd=msg.total_cost_usd,
+                        usage=dict(msg.usage or {}),
+                    )
         raise RuntimeError("completion ended without a result")
 
 

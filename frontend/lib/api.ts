@@ -28,7 +28,7 @@ export type Invite = {
   status: "pending" | "used" | "expired";
 };
 export type ModelInfo = { id: string; provider: string; label: string };
-export type ThinkingMode = "quick" | "think" | "deep";
+export type ThinkingMode = "auto" | "quick" | "think" | "deep";
 export type Chat = {
   id: string;
   title: string;
@@ -63,6 +63,8 @@ export type Message = {
   sources?: Source[];
   // The thinking mode of a reply, and a summary of its reasoning (if asked for).
   mode?: ThinkingMode | null;
+  // How Auto mode chose the mode ("auto: quick, rules: small talk").
+  route?: string | null;
   reasoning?: string | null;
   // Self-check: a review of the reply (and the original, if it was revised).
   check?: SelfCheck | null;
@@ -807,7 +809,10 @@ export async function downloadExport(): Promise<void> {
 }
 
 export type StreamEvent =
-  | { event: "start"; data: { conversation_id: string; user_message_id: number; model: string; mode?: ThinkingMode } }
+  | {
+      event: "start";
+      data: { conversation_id: string; user_message_id: number; model: string; mode?: ThinkingMode; route?: string | null };
+    }
   | { event: "reasoning"; data: { text: string } }
   | { event: "checking"; data: Record<string, never> }
   | { event: "checked"; data: { check: SelfCheck; text: string } }
@@ -818,6 +823,9 @@ export type StreamEvent =
         sources?: Source[];
         memory_proposals?: string[];
         graph_proposals?: string[];
+        route?: string | null;
+        // The month's budget, when it is near or past its limit.
+        budget?: BudgetInfo | null;
       };
     }
   | { event: "error"; data: { message: string } }
@@ -895,6 +903,36 @@ export type NotifySettings = {
   telegram_paired: boolean;
   push_key: string;
   browsers: { id: string; label: string }[];
+};
+
+export type UsageRow = { cost_usd: number; calls: number; input_tokens: number; output_tokens: number };
+export type BudgetInfo = {
+  cap_usd: number;
+  spent_usd: number;
+  percent: number;
+  state: "off" | "ok" | "warn" | "over";
+  action: "stop" | "downgrade";
+  warn_percent: number;
+};
+export type UsageDashboard = {
+  days: number;
+  since: string;
+  scope: "me" | "all";
+  can_see_all: boolean;
+  budget: BudgetInfo;
+  month_spent_usd: number;
+  totals: UsageRow & { tool_calls: number; errors: number; avg_latency_ms: number };
+  per_day: (UsageRow & { day: string })[];
+  per_feature: (UsageRow & { feature: string; label: string })[];
+  per_model: (UsageRow & { model: string; label: string })[];
+  per_chat: (UsageRow & { id: string | null; title: string })[];
+  per_user: (UsageRow & { name: string })[];
+  cache: { read_tokens: number; write_tokens: number; uncached_tokens: number; hit_rate: number; saved_usd: number | null };
+  routes: { at: string; route: string; model: string }[];
+};
+export const usageApi = {
+  get: (days: number, scope: "me" | "all") =>
+    request<UsageDashboard>("GET", `/api/usage?days=${days}&scope=${scope}`),
 };
 
 export const notifyApi = {

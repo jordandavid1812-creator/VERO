@@ -118,6 +118,19 @@ class Settings(BaseSettings):
     research_max_calls: int = Field(default=10, ge=2, le=30)
     research_max_budget_usd: float = Field(default=1.0, gt=0, le=20)
     research_concurrency: int = Field(default=3, ge=1, le=6)
+    # Usage and cost (services/usage.py). The monthly budget covers every model call on
+    # this server (all users, all features), in US dollars; 0 turns it off. At
+    # budget_warn_percent the owner and admins are told; at 100% calls stop ("stop") or
+    # move to the cheapest model of the same provider ("downgrade").
+    monthly_budget_usd: float = Field(default=0.0, ge=0, le=100_000)
+    budget_action: Literal["stop", "downgrade"] = "stop"
+    budget_warn_percent: int = Field(default=80, ge=1, le=99)
+    # Auto mode: when the rules can't tell how hard a message is, ask the fastest model
+    # (one word back). Off: such messages get Think.
+    router_model_check: bool = True
+    # Input price per million tokens, by model name, to show what prompt caching saved
+    # (e.g. {"claude-opus-5-5": 5.0}). Unknown models show saved tokens only.
+    model_input_prices: dict[str, float] = Field(default_factory=dict)
     # Voice. Speech to text needs a server (nothing is sent to a browser vendor's cloud):
     # "openai" is any OpenAI-compatible /audio/transcriptions endpoint (OpenAI, Groq, or a
     # local faster-whisper / Speaches server). Text to speech: "browser" uses only voices that

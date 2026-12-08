@@ -29,6 +29,8 @@ class StorageScope:
 
     user_id: str
     conversation_id: str
+    # What the call is for, in the usage records (chat, research, task, title, ...).
+    feature: str = "chat"
 
 
 @dataclass
@@ -69,6 +71,8 @@ class ChatRequest:
     # Thinking mode (services/modes.py). None: the provider's default.
     thinking: dict[str, Any] | None = None
     effort: str | None = None
+    # How the model was chosen (the Auto router's decision), for the usage records.
+    route: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +146,7 @@ ProviderEvent = (
 class Completion:
     text: str
     cost_usd: float | None = None
+    usage: dict[str, object] = field(default_factory=dict)
 
 
 class ChatProvider(Protocol):

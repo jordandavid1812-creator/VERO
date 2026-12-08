@@ -21,7 +21,7 @@ ModelId = Annotated[
 ]
 ToolName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 ObjId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
-ThinkingMode = Literal["quick", "think", "deep"]
+ThinkingMode = Literal["auto", "quick", "think", "deep"]
 
 
 class In(BaseModel):
@@ -252,6 +252,7 @@ class MessageOut(BaseModel):
     mode: str | None = None
     reasoning: str | None = None
     check: dict[str, Any] | None = None
+    route: str | None = None
     created_at: datetime
 
 

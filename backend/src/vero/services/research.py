@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from vero.agent.runtime import ToolRuntime, preview
 from vero.providers.base import ProviderEvent, StorageScope, ToolEnd, ToolStart
+from vero.services.usage import BudgetExceededError
 
 RESEARCH_TOOLS = ("web_search", "web_fetch", "knowledge_search")
 
@@ -226,7 +227,11 @@ class Research:
                 self._cap(f"the ${self.limits.max_budget_usd:.2f} budget was used up")
                 return None
             self.calls += 1
-            c = await self.provider.complete(self.model, system, prompt, self.scope, left)
+            try:
+                c = await self.provider.complete(self.model, system, prompt, self.scope, left)
+            except BudgetExceededError:
+                self._cap("this month's model budget is used up")
+                return None
             self.spent += c.cost_usd or 0.0
             return str(c.text or "")
 

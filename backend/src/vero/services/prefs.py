@@ -110,9 +110,10 @@ REGISTRY: dict[str, Pref] = {
         ),
         Pref(
             "chat.default_mode", "choice", "think", "Thinking mode for new chats", "Chat",
-            "Quick: fastest model, no extended thinking. Think: thinks when it helps. "
-            "Deep: strongest model, thinks longer and checks its answer.",
-            choices=("quick", "think", "deep"),
+            "Auto: Vero picks Quick, Think or Deep for each message. Quick: fastest model, "
+            "no extended thinking. Think: thinks when it helps. Deep: strongest model, thinks "
+            "longer and checks its answer.",
+            choices=("auto", "quick", "think", "deep"),
         ),
         Pref(
             "chat.show_reasoning", "bool", True, "Show a summary of Vero's reasoning", "Chat",

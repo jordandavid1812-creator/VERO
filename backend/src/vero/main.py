@@ -6,12 +6,13 @@ import asyncio
 import contextlib
 import logging
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from vero.agent.hook_config import build_hooks
 from vero.api import (
@@ -34,6 +35,7 @@ from vero.api import (
     tasks,
     telegram,
     tools_api,
+    usage,
     voice,
     watchers,
 )
@@ -53,11 +55,13 @@ from vero.security.headers import SecurityHeadersMiddleware
 from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
 from vero.services.accounts import issue_setup_token
+from vero.services.audit import audit
 from vero.services.chat import ChatService
 from vero.services.sync import SyncRunner
 from vero.services.tasks import TaskRunner
 from vero.services.telegram import TelegramService
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
+from vero.services.usage import Budget, Meter
 from vero.services.watchers import WatchRunner
 from vero.voice import build_voice
 
@@ -110,6 +114,25 @@ async def _watch_hooks(app: FastAPI) -> None:
                 log.info("hooks file reloaded")
             except Exception:
                 log.exception("reloading the hooks file failed")
+
+
+def _budget_alert(notify: NotifyService) -> Callable[[Session, str, Budget], None]:
+    """Tells the owner and admins when the month's spend crosses the warning line or the
+    budget (and writes it to the audit log)."""
+
+    def alert(db: Session, state: str, b: Budget) -> None:
+        if state == "over":
+            what = "stopped" if b.action == "stop" else "moved to the cheapest model"
+            title = f"Model budget used up: ${b.spent:.2f} of ${b.cap:.2f}"
+            body = f"Model calls are {what} until the 1st or until the budget is raised."
+        else:
+            title = f"Model spend at {b.percent:.0f}% of this month's budget"
+            body = f"${b.spent:.2f} of ${b.cap:.2f} spent."
+        for uid in list(db.scalars(select(User.id).where(User.role.in_(("owner", "admin"))))):
+            notify.notify(db, uid, "budget", title, body, link="/?panel=usage")
+        audit(db, None, f"budget.{state}", spent_usd=round(b.spent, 2), cap_usd=b.cap)
+
+    return alert
 
 
 def create_app(
@@ -172,6 +195,8 @@ def create_app(
     app.state.settings = settings
     app.state.db = db
     app.state.registry = registry
+    # Every model call is recorded and checked against the monthly budget.
+    app.state.meter = registry.meter = Meter(db, settings)
     app.state.knowledge = KnowledgeService(db, settings, embedder_for(settings))
     app.state.uploads = UploadSessions(settings.uploads_dir)
     app.state.secret_box = load_secret_box(settings)
@@ -190,6 +215,7 @@ def create_app(
     app.state.notify = NotifyService(db, settings, telegram=app.state.telegram)
     app.state.tasks.notifier = app.state.notify
     app.state.watchers.notifier = app.state.notify
+    app.state.meter.on_threshold = _budget_alert(app.state.notify)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds
@@ -224,6 +250,7 @@ def create_app(
     app.include_router(artifacts.router)
     app.include_router(voice.router)
     app.include_router(notifications.router)
+    app.include_router(usage.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

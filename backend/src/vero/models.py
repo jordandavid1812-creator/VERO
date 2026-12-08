@@ -160,6 +160,8 @@ class Message(Base):
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Self-check of a reply: {status: ok|revised|failed, issues: [{kind, note}], original?}.
     check: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # How the Auto mode chose this reply's mode ("auto: quick, rules: a greeting").
+    route: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -861,3 +863,31 @@ class NotifySettings(Base):
     quiet_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "07:00"
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     channels: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+
+class UsageEvent(Base):
+    """One model call: who, what for, which model, tokens, cost, time and tool calls.
+    Never the message text (see services/usage.py)."""
+
+    __tablename__ = "usage_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # No foreign key: the numbers stay when a chat is deleted (shown as "Deleted chat").
+    conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    feature: Mapped[str] = mapped_column(String(24))
+    model: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16))  # ok | error | stopped | blocked
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    route: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )

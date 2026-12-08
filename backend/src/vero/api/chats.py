@@ -177,6 +177,7 @@ def get_chat(
                 mode=m.mode,
                 reasoning=m.reasoning,
                 check=m.check,
+                route=m.route,
                 created_at=m.created_at,
             )
             for m in path

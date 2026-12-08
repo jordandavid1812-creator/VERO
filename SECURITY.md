@@ -770,6 +770,30 @@ shell tools. Vero disables all of that explicitly:
 - ✅ (M7) `settings.changed`, `settings.reset`, `settings.workspace_changed`,
   `settings.workspace_reset`, `share.created`, `share.revoked`.
 
+- ✅ (Ops 1) **Usage, budget and Auto routing.**
+  - One record per model call, made where every provider is handed out (the registry wraps
+    each one), so no feature can skip it: who, which chat (id only), what for, model, tokens,
+    cost, time, tool calls, and how the model was chosen. Never the prompt, the reply or the
+    message text (`test_every_call_is_recorded_without_its_text`). A failure to record never
+    breaks a reply, and a failing alert never loses the record.
+  - Visibility: each person sees their own numbers and chats. The owner and admins can also see
+    the whole server, as spend per person only, never someone else's chat titles.
+  - Budget: checked before every model call, for all users and features (chat, research, tasks,
+    titles, summaries, self-check, Auto, MCP sampling). Past 100%, calls stop with a clear
+    message or move to the cheapest model of the same provider; crossing the warning line and
+    the limit each notifies the owner and admins once and is written to the audit log
+    (`budget.warn`, `budget.over`). One call can end a little past the line; none starts after.
+  - Auto mode only picks one of the three modes the person could pick themselves, so a message
+    that talks the classifier into "complex" costs more but gains nothing else. The classifier
+    sees the message inside a `<message>` block, has no tools, and its answer is read as one
+    word. Rules decide most messages without any model call.
+  - *Tests (`tests/test_usage.py`, 21):* recording (no text stored, tool calls, errors),
+    dashboard sums and deleted chats, per-person visibility, cache hit rate and savings, budget
+    warning then stop (the model is not called), alerts to owner and admins only, downgrade to
+    the cheapest model, stop for every kind of call, a failing alert, the routing rules, the
+    classifier (and its failures), Auto end to end and the manual override. E2E
+    (`e2e/usage.spec.ts`).
+
 - ✅ (Smarter 1) **Deep Research.**
   - The plan (the sub-questions) is made from the question the user typed only: no earlier
     messages and no outside content, so nothing injected can choose the searches.
@@ -850,6 +874,10 @@ shell tools. Vero disables all of that explicitly:
   under docker compose. Without gVisor, containers share the host kernel. On a Windows host a
   link left by the program may not be detected as a link; such files are skipped as unreadable.
   Only the packages in the image are available (no pip install: no network).
+- Usage: costs are what the provider reports. Local and other OpenAI-compatible models report
+  none, so they show tokens only (when the server sends them) and count $0 against the budget.
+  The budget is one figure for the whole server (no per-person caps yet) and is set in the
+  environment, not in the app. Usage records stay until the account is deleted.
 - Deep Research: quote checking proves a source contains the quoted words, not that the
   claim drawn from them is right; the report is still the model's reading. Pages are read as
   text (no PDFs from the web, no JavaScript-only pages). Sources' dates are only what the page

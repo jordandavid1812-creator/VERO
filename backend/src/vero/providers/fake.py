@@ -70,7 +70,18 @@ class FakeProvider:
             if self.delay:
                 await asyncio.sleep(self.delay)
             yield TextDelta(reply[i : i + 8])
-        yield TurnDone(text=reply, cost_usd=0.001, session_id=f"fake-session-{len(self.requests)}")
+        usage: dict[str, object] = {
+            "input_tokens": 100,
+            "output_tokens": len(reply.split()),
+            "cache_read_input_tokens": 300 if request.resume_session_id else 0,
+            "cache_creation_input_tokens": 0 if request.resume_session_id else 300,
+        }
+        yield TurnDone(
+            text=reply,
+            cost_usd=0.001,
+            session_id=f"fake-session-{len(self.requests)}",
+            usage=usage,
+        )
 
     async def _tools(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
         """Lines of the form `tool: <name> <json args>` are executed in order through the
@@ -156,6 +167,12 @@ class FakeProvider:
             # Sampling: echo the last request line, so tests can see the round trip.
             last = prompt.rsplit("[user]\n", 1)[-1].split("\n\n(Answer", 1)[0]
             return Completion(text=f"Model says: {last[:200]}", cost_usd=0.001)
+        if system_prompt.startswith("You sort messages"):
+            # Auto mode's classifier: a word from the message decides.
+            for level in ("complex", "simple", "normal"):
+                if level.upper() in prompt:
+                    return Completion(text=level, usage={"input_tokens": 50}, cost_usd=0.0001)
+            return Completion(text="I am not sure", cost_usd=0.0001)
         if system_prompt.startswith("You review an answer"):
             # Self-check review: "WRONG" in the answer is a factual error; "GARBLE" breaks
             # the reply format; anything else passes.

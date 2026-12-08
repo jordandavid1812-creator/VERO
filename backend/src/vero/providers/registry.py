@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from vero.config import Settings
 from vero.providers.base import ChatProvider, ModelInfo
 from vero.providers.claude import ClaudeProvider
@@ -14,6 +16,9 @@ class UnknownModelError(ValueError):
 class ProviderRegistry:
     def __init__(self) -> None:
         self._providers: dict[str, ChatProvider] = {}
+        # services/usage.Meter, set by the app: every provider handed out records its
+        # calls and applies the monthly budget.
+        self.meter: Any = None
 
     def register(self, provider: ChatProvider) -> None:
         if provider.name in self._providers:
@@ -25,10 +30,18 @@ class ProviderRegistry:
 
     def resolve(self, model_id: str) -> tuple[ChatProvider, str]:
         """Map "<provider>:<model>" to (provider, provider-local model name)."""
-        for info in self.models():
+        models = self.models()
+        for info in models:
             if info.id == model_id:
-                return self._providers[info.provider], info.model
+                provider = self._providers[info.provider]
+                if self.meter is not None:
+                    provider = self.meter.wrap(provider, model_id, models)
+                return provider, info.model
         raise UnknownModelError(model_id)
+
+    def provider(self, name: str) -> ChatProvider:
+        """The provider itself, unwrapped (tests and diagnostics)."""
+        return self._providers[name]
 
     def is_known(self, model_id: str) -> bool:
         return any(m.id == model_id for m in self.models())
