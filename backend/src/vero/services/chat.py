@@ -33,6 +33,7 @@ from vero.models import (
     Note,
     PermissionRule,
     Preset,
+    ToolPolicy,
     User,
     utcnow,
 )
@@ -550,6 +551,12 @@ class ChatService:
             )
             if runtime is not None and docs:
                 runtime.tainted = True  # attached files are outside content
+                # Instructions hidden in an attached file block actions for this turn.
+                for d in docs:
+                    if d.kind != "image":
+                        runtime.flag_content(
+                            f"attached file: {d.name}", self.knowledge.document_text(db, d)
+                        )
             if artifact_id and runtime is not None and "artifact_update" in runtime.tools:
                 model_text += artifacts_svc.turn_note(db, user_id, conv.id, artifact_id)
 
@@ -804,6 +811,7 @@ class ChatService:
             subagents={k: v[2] for k, v in agent_defs.items()},
             unattended=unattended,
             trusted_tools=TRUSTABLE_TOOLS if conv is not None and conv.trust_code else frozenset(),
+            policy={p.tool: p.effect for p in db.scalars(select(ToolPolicy))},
         )
         rt.agent_defs = agent_defs  # type: ignore[attr-defined]
         return rt

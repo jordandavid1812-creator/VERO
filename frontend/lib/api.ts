@@ -948,6 +948,20 @@ export const usageApi = {
     request<UsageDashboard>("GET", `/api/usage?days=${days}&scope=${scope}`),
 };
 
+export type ToolPolicyRow = {
+  tool: string;
+  description: string;
+  risk: string;
+  action: string;
+  protected: boolean; // send / delete / pay / book: always asks
+  effect: "ask" | "deny" | "allow" | null;
+};
+export const securityApi = {
+  toolPolicy: () => request<ToolPolicyRow[]>("GET", "/api/security/tool-policy"),
+  setToolPolicy: (tool: string, effect: "ask" | "deny" | "allow" | "default") =>
+    request<ToolPolicyRow>("PUT", `/api/security/tool-policy/${encodeURIComponent(tool)}`, { effect }),
+};
+
 export const notifyApi = {
   list: () => request<{ items: AppNotification[]; unread: number }>("GET", "/api/notifications"),
   markRead: () => request<void>("POST", "/api/notifications/read"),

@@ -29,6 +29,7 @@ from vero.api import (
     models_api,
     notifications,
     presets,
+    security_api,
     settings_api,
     shares,
     sync,
@@ -251,6 +252,7 @@ def create_app(
     app.include_router(voice.router)
     app.include_router(notifications.router)
     app.include_router(usage.router)
+    app.include_router(security_api.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

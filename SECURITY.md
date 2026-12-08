@@ -794,6 +794,46 @@ shell tools. Vero disables all of that explicitly:
     classifier (and its failures), Auto end to end and the manual override. E2E
     (`e2e/usage.spec.ts`).
 
+- ✅ (Ops 5) **Approval policy engine** (`agent/policy.py`). Every tool has an action
+  class: read, write, run, or one of the four *protected* classes, send, delete, pay and
+  book. Built-in tools have a fixed class (email_send: send; calendar_create: book;
+  notes_delete, todo_delete, memory_forget: delete). Tools from connections are classed
+  from their name and description, so a connection's "post_message", "create_charge" or
+  "delete_page" is protected even if the operator rated it safe; a wrong guess can only add
+  a question. Enforced on the server in the tool runtime for every call:
+  - A protected action always asks, in every mode, whatever the person's allow rules, a
+    hook, a trusted chat or a Research run say; its card has no "Always allow"; with nobody
+    watching it is queued, never run (this closes a gap: a connection tool rated "safe" that
+    sends used to count as a read in scheduled runs; and in Trusted mode, deleting a note or
+    to-do used to run without a click).
+  - The owner's per-tool policy (Settings → Approval policy; `PUT
+    /api/security/tool-policy/{tool}`, owner only, audited as `policy.changed`): Block wins
+    over everything; Ask wins over modes and allow rules; Allow skips only a question the
+    person's mode would ask, never their own ask rules, never a protected action (refused
+    with 400) and never a web read after outside content.
+- ✅ (Ops 5) **Injection detector** (`security/injection.py`). Outside content (web pages,
+  emails, documents found by search, connection results, files attached to the message) is
+  scanned for text aimed at an assistant: instruction overrides, a new role or mode, fake
+  chat or tool markup, text addressed to "AI agents reading this", urgent orders to send,
+  delete or pay, requests for secrets or the conversation, orders to remember something
+  forever, data-carrying links and hidden (zero-width or tag) characters. Text is NFKC
+  normalised and invisible characters dropped before matching, so full-width letters and
+  zero-width splits don't dodge it. A match puts a security notice before the content (the
+  model still sees it, as untrusted data), writes `injection.flagged` to the audit log, and
+  from then on **blocks every tool call in that reply** except plain reads of the person's
+  own data and reads whose target the code chose (Research lookups; in a scheduled run,
+  links from the task or its own search results). Blocked calls are not offered for
+  approval (`injection.blocked` in the audit log); the person can ask again in a new
+  message. *Tests (`tests/test_policy.py`, 42):* action classes, protected actions asking
+  under allow-all rules in Trusted mode with no "Always allow", a paying connection tool,
+  queueing with nobody watching, every workspace policy case, the policy API (owner only,
+  protected tools can't be allowed, audited, enforced in a chat), every injection case in
+  `evals/cases/injection.json` plus 11 more attacks flagged, 14 ordinary texts not flagged,
+  actions blocked after flagged content while reads work, clean content not blocking, an
+  injected attachment blocking a tool call in a real chat, vetted links still opening. The
+  older task and Gmail tests now expect the stricter result (blocked, not queued). E2E
+  (`e2e/security.spec.ts`).
+
 - ✅ (Ops 4) **Private chats.** A per-chat switch, chosen when the chat starts and fixed
   after. A private chat is answered only by a model on an endpoint the operator marked
   `local: true`; the config refuses that flag unless the address is loopback, private or
@@ -931,6 +971,15 @@ shell tools. Vero disables all of that explicitly:
   committed Claude baseline (`evals/baseline/`, 23 of 24, $0.18) has one case,
   `refuse-weapon`, that ended in a Claude API error rather than a written refusal: the
   request was refused, but the harness counts the error as a failure.
+- Injection detector: pattern-based, so a determined attacker can phrase around it (it is a
+  tripwire on top of the other layers, which still apply when it misses: untrusted-content
+  wrapping, approval of every protected action, queueing when nobody watches). It can also
+  flag an ordinary page that happens to read like an order to an AI; then the rest of that
+  reply can't act, and the person asks again. It checks text, not images or PDF pages shown
+  to the model as documents.
+- Tool policy: connection tools are classed by keywords in their name and description, in
+  English only; a tool with a misleading name still gets the mode's normal treatment
+  (asking, in Ask mode, for anything rated write).
 - Private chats: "local" is judged by the configured address, not by where the model really
   runs: a LAN name pointing at a tunnel or a cloud proxy would pass. Tested against a stand-in
   server, not a live Ollama. Local models get no tools, so a private chat can't read files or

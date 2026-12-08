@@ -721,6 +721,22 @@ class McpCredential(Base):
     )
 
 
+class ToolPolicy(Base):
+    """The owner's choice for one tool, for everyone on the server: ask, deny or allow
+    (agent/policy.py). Sending, deleting, paying and booking can never be set to allow."""
+
+    __tablename__ = "tool_policies"
+
+    tool: Mapped[str] = mapped_column(String(128), primary_key=True)
+    effect: Mapped[str] = mapped_column(String(8))
+    updated_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class WorkspaceSetting(Base):
     """The owner's layer of settings (M7): a default for everyone, optionally locked, and
     for ordered settings the loosest value anyone may choose."""

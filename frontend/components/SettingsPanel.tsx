@@ -23,6 +23,7 @@ import { usePrefs } from "@/lib/prefs";
 import { SyncSources } from "./SyncSettings";
 import { TelegramAccount } from "./TelegramSettings";
 import { NotificationSettingsForm } from "./Notifications";
+import { ToolPolicy } from "./SecurityCenter";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -702,6 +703,9 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             </Section>
             <Section title="Tools and permissions">
               <ToolsAndPermissions />
+            </Section>
+            <Section title="Approval policy">
+              <ToolPolicy isOwner={user.role === "owner"} />
             </Section>
             <Section title="Shared chats">
               <ShareLinks />
