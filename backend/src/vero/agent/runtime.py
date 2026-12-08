@@ -104,6 +104,7 @@ class ToolRuntime:
         max_output_chars: int,
         subagents: dict[str, list[str]] | None = None,
         unattended: Unattended | None = None,
+        trusted_tools: frozenset[str] = frozenset(),
     ) -> None:
         self.ctx = ctx
         self.tools = tools
@@ -115,6 +116,8 @@ class ToolRuntime:
         self.max_output_chars = max_output_chars
         self.subagents = subagents or {}
         self.unattended = unattended
+        # Tools the user said may run without a click in this chat ("trust code here").
+        self.trusted_tools = trusted_tools
         self._authorized: Counter[str] = Counter()
         # Set once outside content (web pages, documents, attachments) entered this turn.
         self.tainted = False
@@ -171,6 +174,15 @@ class ToolRuntime:
             d = Decision("ask", "taint", "outside content is in this conversation")
         if spec.always_ask and d.effect == "allow":
             d = Decision("ask", "always_ask", "this tool always asks")
+        if (
+            d.effect == "ask"
+            and d.source == "mode"  # not the user's own ask rules or hooks
+            and tool in self.trusted_tools
+            and not spec.always_ask
+        ):
+            # The sandbox is the boundary for these (no network, copies of chosen files),
+            # so outside content in the chat doesn't take the trust away.
+            d = Decision("allow", "chat_trust", "this chat is trusted to run code")
         if d.effect == "deny":
             self._audit("tool.denied", tool, args, source=d.source)
             return False, f"Not allowed: {d.reason or 'blocked by your permission settings'}."

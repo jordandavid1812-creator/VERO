@@ -27,6 +27,7 @@ const LABELS: Record<string, string> = {
   files_read: "Read a file",
   files_write: "Wrote a file",
   shell_run: "Ran a command",
+  python_run: "Ran Python code",
   memory_propose: "Suggested a memory",
   skill_use: "Read a skill",
   memory_search: "Searched memories",
@@ -103,6 +104,7 @@ function Step({ step, all }: { step: ToolStep; all: ToolStep[] }) {
               {JSON.stringify(step.input, null, 2)}
             </pre>
           </div>
+          {step.name === "python_run" && step.output != null && <RunFiles output={step.output} />}
           {step.output != null && (
             <div>
               <div className="mb-0.5 font-medium text-zinc-500">{step.status === "error" ? "Error" : "Result"}</div>
@@ -121,6 +123,49 @@ function Step({ step, all }: { step: ToolStep; all: ToolStep[] }) {
         </ul>
       )}
     </li>
+  );
+}
+
+const FILE_LINE = /^- (.+) \(vero-file:([0-9a-f]{32}), (\w+)\)$/;
+
+/** Charts and tables a python_run made: listed by the server after its output. Only lines
+ * after the last "Files made by this run:" header count, and only well-formed ids (files
+ * are fetched from Vero itself, and only the signed-in user's own). */
+export function RunFiles({ output }: { output: string }) {
+  const at = output.lastIndexOf("Files made by this run:");
+  if (at < 0) return null;
+  const files = output
+    .slice(at)
+    .split("\n")
+    .map((l) => FILE_LINE.exec(l.trim()))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ name: m[1], id: m[2], kind: m[3] }));
+  if (!files.length) return null;
+  return (
+    <div className="space-y-2" aria-label="Files from this run">
+      {files.map((f) =>
+        f.kind === "image" ? (
+          <figure key={f.id} className="space-y-1">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a same-origin file, not a remote image */}
+            <img
+              src={`/api/documents/${f.id}/file`}
+              alt={f.name}
+              className="max-h-96 max-w-full rounded-lg bg-white"
+            />
+            <figcaption className="text-zinc-500">{f.name}</figcaption>
+          </figure>
+        ) : (
+          <a
+            key={f.id}
+            href={`/api/documents/${f.id}/file`}
+            download={f.name}
+            className="block text-blue-400 underline"
+          >
+            Download {f.name}
+          </a>
+        ),
+      )}
+    </div>
   );
 }
 
@@ -175,6 +220,8 @@ const RISK_TEXT: Record<string, string> = {
 type CardProps = {
   approval: PendingApproval;
   onDecide: (decision: "allow" | "deny", remember: boolean) => Promise<void>;
+  // Offered for code: allow this run and let later runs in this chat go without asking.
+  onTrust?: () => Promise<void>;
 };
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -209,6 +256,17 @@ export function ActionPreview({ tool, input }: { tool: string; input: Record<str
       </div>
     );
   }
+  if (tool === "python_run") {
+    const files = list(input.files);
+    return (
+      <div data-testid="action-preview" className="mb-2 space-y-1 rounded-xl bg-black/30 p-2.5 text-xs text-zinc-200">
+        <p className="text-zinc-400">
+          Runs in a sandbox with no internet{files ? <>, with read-only copies of: {files}</> : <>, with no files</>}.
+        </p>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono">{str(input.code)}</pre>
+      </div>
+    );
+  }
   if (tool === "calendar_create") {
     const invites = list(input.attendees);
     return (
@@ -230,7 +288,7 @@ export function ActionPreview({ tool, input }: { tool: string; input: Record<str
   return null;
 }
 
-export function ApprovalCard({ approval, onDecide }: CardProps) {
+export function ApprovalCard({ approval, onDecide, onTrust }: CardProps) {
   const [busy, setBusy] = useState(false);
   const domain =
     approval.tool === "web_fetch" && typeof approval.input.url === "string"
@@ -293,6 +351,20 @@ export function ApprovalCard({ approval, onDecide }: CardProps) {
         >
           Deny
         </button>
+        {onTrust && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void onTrust().finally(() => setBusy(false));
+            }}
+            className="rounded-lg px-3 py-1.5 text-zinc-600 hover:underline disabled:opacity-50 dark:text-zinc-400"
+            title="Code still runs in the sandbox, with no internet. You can stop trusting this chat at any time."
+          >
+            Allow and trust code in this chat
+          </button>
+        )}
         {/* No standing permission for commands, file writes or forgetting: those always ask. */}
         {approval.risk !== "exec" && !approval.once_only && (
           <button

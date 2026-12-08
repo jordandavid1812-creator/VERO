@@ -552,6 +552,38 @@ shell tools. Vero disables all of that explicitly:
     `test_bad_files_are_refused`, `test_images_are_private_and_stored_under_random_names`,
     `test_pdfs_go_to_the_model_as_documents`, `test_claude_receives_document_and_image_blocks`.
 
+- ✅ (Interaction 4) **Code runner (`python_run`).** Off by default (`VERO_ENABLE_CODE_RUNNER`).
+  - Never in the API process: each run is a new `docker run --rm` container with
+    `--network none`, `--read-only` root, `--cap-drop ALL`, `no-new-privileges`, uid 65534,
+    pids/memory/swap/CPU limits, `ulimit fsize` (10 MB per file) and `nofile`, and a 64 MB
+    `noexec` /tmp. The image is built locally and run with `--pull never`, so a registry image
+    of the same name is never used. An optional runtime (gVisor `runsc`) adds a kernel boundary.
+  - Mounts: the program (read-only), **copies** of the files named from this user's current
+    chat (read-only), and an empty output folder. Vero's storage, other chats and other users'
+    files are never mounted; the tool's input is only `{code, files}`, so nothing the model
+    writes can add mounts, network or flags (paths with `,="` are refused outright).
+  - Time limit is enforced from outside: the container is removed (`docker rm -f`), not just
+    the client. Running out of memory reports exit 137.
+  - Output: only regular files are taken back (lstat, no links, no Windows reparse points,
+    must resolve inside the folder), only listed types, under 10 MB, at most 20; each goes
+    through the normal upload checks (magic bytes, image cleaning, quota). The run's folders
+    are deleted afterwards without following links.
+  - Approval: `exec` risk, so it asks in every mode (denied in read-only mode). The user may
+    trust **one chat** ("Allow and trust code in this chat"); that applies to `python_run`
+    only, not to shell or anything else, and never overrides an "always ask" rule. Trust stays
+    on after outside content was read, because the sandbox (no network, no host files) is the
+    boundary; a banner shows the chat is trusted and turns it off. Audited (`chat.trust_code`).
+  - Excel workbooks are accepted in chats only (not knowledge bases), detected by their ZIP
+    contents, not the name.
+  - *Tests (`tests/test_code_runner.py`):* `test_sandbox_flags`,
+    `test_off_unless_the_operator_turns_it_on`, `test_input_has_no_way_to_weaken_the_sandbox`,
+    `test_running_code_asks_unless_the_chat_is_trusted`, `test_trust_is_per_chat_and_per_user`,
+    `test_excel_workbooks_attach_to_chats_only`, `test_links_in_the_output_folder_are_not_followed`;
+    with Docker: `test_only_the_chosen_files_are_visible_and_read_only`, `test_no_network`,
+    `test_time_limit_stops_the_program`, `test_memory_limit`,
+    `test_charts_come_back_and_big_or_odd_files_do_not`, `test_runner_image_has_no_root_user`.
+    E2E: `e2e/code.spec.ts`.
+
 - ✅ (Proactive 6) **Telegram.**
   - The webhook is the one `/api/` POST without a session or CSRF token (exact path only).
     Every call must carry the secret Telegram was given (`X-Telegram-Bot-Api-Secret-Token`),
@@ -683,6 +715,12 @@ shell tools. Vero disables all of that explicitly:
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
   converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude
   rasterizes PDF pages itself; non-Claude models get the PDF's text only.
+- Code runner: disk use inside a run is bounded only by the per-file limit, the 60 s timeout
+  and the host's free space (Docker has no portable per-container disk quota). It needs the
+  Docker socket on the host, which is root-equivalent for the API process; it is not offered
+  under docker compose. Without gVisor, containers share the host kernel. On a Windows host a
+  link left by the program may not be detected as a link; such files are skipped as unreadable.
+  Only the packages in the image are available (no pip install: no network).
 - Telegram was tested against a fake Telegram API, not a live bot. Text messages only (no
   photos, voice or files). Replies arrive when the turn is finished, not streamed. Telegram
   holds the messages (it isn't end-to-end encrypted for bots), so don't use it for anything you

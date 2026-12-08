@@ -28,6 +28,7 @@ from vero.api.schemas import (
 from vero.mcp.manager import PromptError
 from vero.models import Conversation, Message, Preset, User, utcnow
 from vero.providers.registry import UnknownModelError
+from vero.services.audit import audit
 from vero.services.branches import path_to, sibling_ids
 from vero.services.chat import (
     CURRENT_BRANCH,
@@ -58,6 +59,7 @@ def _chat_out(c: Conversation) -> ChatOut:
         temporary=bool(c.temporary),
         expires_at=c.expires_at,
         forked_from=c.forked_from,
+        trust_code=bool(c.trust_code),
     )
 
 
@@ -199,6 +201,9 @@ def patch_chat(
         conv.preset_id = changes["preset_id"]
     if changes.get("mode"):
         conv.mode = changes["mode"]
+    if changes.get("trust_code") is not None:
+        conv.trust_code = changes["trust_code"]
+        audit(db, user.id, "chat.trust_code", conversation=conv.id, on=conv.trust_code)
     if changes.get("title"):
         conv.title = changes["title"].strip()
         conv.title_generated = True

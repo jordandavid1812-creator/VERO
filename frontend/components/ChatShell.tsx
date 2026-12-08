@@ -858,6 +858,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
+  async function setTrustCode(on: boolean) {
+    if (!activeId) return;
+    try {
+      const c = await api.patchChat(activeId, { trust_code: on });
+      setChats((cs) => cs.map((x) => (x.id === c.id ? { ...x, trust_code: c.trust_code } : x)));
+    } catch (err) {
+      setError(errText(err));
+    }
+  }
+
   async function decideApproval(p: PendingApproval, decision: "allow" | "deny", remember: boolean) {
     if (!activeId) return;
     try {
@@ -1432,6 +1442,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                             key={p.approval_id}
                             approval={p}
                             onDecide={(d, r) => decideApproval(p, d, r)}
+                            onTrust={
+                              p.tool === "python_run"
+                                ? async () => {
+                                    await setTrustCode(true);
+                                    await decideApproval(p, "allow", false);
+                                  }
+                                : undefined
+                            }
                           />
                         ))}
                       {m.reasoning && <ReasoningSummary text={m.reasoning} />}
@@ -1588,6 +1606,17 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           onDrop={onDrop}
           className={`mx-auto w-full max-w-3xl px-3 pt-2 ${empty ? "pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}
         >
+          {chats.find((c) => c.id === activeId)?.trust_code && (
+            <div
+              role="status"
+              className="mb-2 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-100"
+            >
+              <span className="flex-1">Code runs without asking in this chat (in the sandbox, no internet).</span>
+              <button type="button" className="underline" onClick={() => void setTrustCode(false)}>
+                Stop trusting
+              </button>
+            </div>
+          )}
           {(pending.length > 0 || uploading > 0) && (
             <ul aria-label="Files to send" className="mb-2 flex flex-wrap gap-2">
               {pending.map((d) => (

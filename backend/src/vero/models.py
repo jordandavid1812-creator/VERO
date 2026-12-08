@@ -94,6 +94,8 @@ class Conversation(Base):
     model: Mapped[str] = mapped_column(String(200))
     # Thinking mode: quick | think | deep (services/modes.py).
     mode: Mapped[str] = mapped_column(String(8), default="think")
+    # The user let python_run run here without asking each time (see agent/runtime.py).
+    trust_code: Mapped[bool] = mapped_column(Boolean, default=False)
     preset_id: Mapped[str | None] = mapped_column(
         ForeignKey("presets.id", ondelete="SET NULL"), nullable=True
     )

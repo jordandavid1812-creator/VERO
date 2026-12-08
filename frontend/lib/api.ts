@@ -43,6 +43,8 @@ export type Chat = {
   expires_at?: string | null;
   // Chat this one was branched from ("Branch in new chat").
   forked_from?: string | null;
+  // python_run may run here without asking each time.
+  trust_code?: boolean;
 };
 export type Message = {
   id: number;
@@ -562,7 +564,7 @@ export const api = {
   chat: (id: string) => request<ChatDetail>("GET", `/api/chats/${id}`),
   createChat: (body: { model?: string; preset_id?: string; temporary?: boolean; mode?: ThinkingMode }) =>
     request<Chat>("POST", "/api/chats", body),
-  patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id" | "mode">>) =>
+  patchChat: (id: string, body: Partial<Pick<Chat, "title" | "model" | "preset_id" | "mode" | "trust_code">>) =>
     request<Chat>("PATCH", `/api/chats/${id}`, body),
   deleteChat: (id: string) => request<void>("DELETE", `/api/chats/${id}`),
   selectBranch: (id: string, messageId: number) =>

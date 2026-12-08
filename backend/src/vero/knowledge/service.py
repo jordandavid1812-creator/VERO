@@ -125,6 +125,10 @@ class KnowledgeService:
                 data = clean_image(data, kind.media_type)
             except ImageRejected as exc:
                 raise UploadRejected(str(exc)) from None
+        if kind.kind == "xlsx" and conversation_id is None:
+            raise UploadRejected(
+                "Excel workbooks can be attached to a chat, where Vero reads them by running code."
+            )
         # Images in a knowledge base are read with OCR; in a chat the model sees them.
         image_in_kb = kind.kind == "image" and conversation_id is None
         if image_in_kb and not s.ocr_enabled:
@@ -154,7 +158,11 @@ class KnowledgeService:
             size_bytes=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
             storage_key=key,
-            status="ready" if kind.kind == "image" and not image_in_kb else "processing",
+            # Chat images and workbooks aren't parsed: the model sees the image, and
+            # workbooks are read with python_run.
+            status="ready"
+            if (kind.kind == "image" and not image_in_kb) or kind.kind == "xlsx"
+            else "processing",
             chars=0,
         )
         db.add(doc)

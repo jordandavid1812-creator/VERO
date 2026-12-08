@@ -103,6 +103,15 @@ class Settings(BaseSettings):
     # Workspace file tools and the shell tool are OFF by default (see SECURITY.md).
     enable_file_tools: bool = False
     enable_shell_tool: bool = False
+    # Code runner (python_run): Python in a throwaway container, OFF by default. Needs Docker
+    # on the host and the runner image (backend/sandbox/python-runner). code_runtime: an
+    # optional stronger container runtime, e.g. "runsc" (gVisor).
+    enable_code_runner: bool = False
+    code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
+    code_timeout_seconds: int = Field(default=60, ge=5, le=600)
+    code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")
+    code_cpus: str = Field(default="1", pattern=r"^[0-9]+(\.[0-9]+)?$")
+    code_runtime: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,40}$")
     shell_image: str = Field(default="python:3.12-slim", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     shell_timeout_seconds: int = Field(default=30, ge=1, le=600)
     shell_memory: str = Field(default="512m", pattern=r"^[0-9]+[kmg]$")

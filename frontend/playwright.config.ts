@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +35,9 @@ fs.mkdirSync(path.join(vaultDir, "Projects"), { recursive: true });
 fs.writeFileSync(path.join(vaultDir, "Inbox.md"), ["# Inbox", "Buy seeds.", ""].join("\n"));
 fs.writeFileSync(path.join(vaultDir, "Projects", "Garden.md"), ["# Garden", "Plant tomatoes in May.", ""].join("\n"));
 
+// The code runner is tested only where its image has been built (it is never pulled).
+const runnerImage = spawnSync("docker", ["image", "inspect", "vero-python-runner:1"], { stdio: "ignore" }).status === 0;
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -65,6 +69,7 @@ export default defineConfig({
         VERO_UPLOAD_MAX_BYTES: "40000000",
         VERO_MCP_CONFIG: mcpConfig,
         VERO_OBSIDIAN_VAULTS: `notes=${vaultDir}`,
+        VERO_ENABLE_CODE_RUNNER: runnerImage ? "true" : "false",
         // A dummy bot: pairing codes work; nothing here calls Telegram.
         VERO_TELEGRAM_BOT_TOKEN: "123456789:e2e_dummy_token_not_real_000000000",
         VERO_TELEGRAM_WEBHOOK_SECRET: "e2e_webhook_secret_0123456789abcdef",

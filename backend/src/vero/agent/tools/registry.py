@@ -6,6 +6,7 @@ from collections.abc import Iterable
 
 from vero.agent.tools.base import ToolSpec
 from vero.agent.tools.calculator import CALCULATOR
+from vero.agent.tools.code import PYTHON_RUN
 from vero.agent.tools.files import FILE_TOOLS
 from vero.agent.tools.graph import GRAPH_TOOLS
 from vero.agent.tools.knowledge import KNOWLEDGE_SEARCH
@@ -37,6 +38,8 @@ def operator_tools(settings: Settings) -> dict[str, ToolSpec]:
         tools.extend(FILE_TOOLS)
     if settings.enable_shell_tool and docker_available():
         tools.append(SHELL_RUN)
+    if settings.enable_code_runner and docker_available():
+        tools.append(PYTHON_RUN)
     return {t.name: t for t in tools}
 
 

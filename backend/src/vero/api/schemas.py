@@ -216,6 +216,7 @@ class ChatPatch(In):
     model: ModelId | None = None
     preset_id: ObjId | None = None
     mode: ThinkingMode | None = None
+    trust_code: bool | None = None
 
 
 class ChatOut(BaseModel):
@@ -230,6 +231,7 @@ class ChatOut(BaseModel):
     temporary: bool = False
     expires_at: datetime | None = None
     forked_from: str | None = None
+    trust_code: bool = False
 
 
 class MessageOut(BaseModel):

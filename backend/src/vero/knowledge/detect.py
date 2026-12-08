@@ -29,7 +29,8 @@ IMAGE_MAGIC = {
     ".jpeg": (b"\xff\xd8\xff", "image/jpeg"),
     ".gif": (b"GIF8", "image/gif"),
 }
-ACCEPTED = sorted([*TEXT_EXT, *HTML_EXT, ".pdf", ".docx", *IMAGE_MAGIC, ".webp"])
+XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+ACCEPTED = sorted([*TEXT_EXT, *HTML_EXT, ".pdf", ".docx", ".xlsx", *IMAGE_MAGIC, ".webp"])
 
 
 class UnsupportedFile(ValueError):
@@ -38,7 +39,7 @@ class UnsupportedFile(ValueError):
 
 @dataclass(frozen=True)
 class Detected:
-    kind: str  # text | markdown | html | pdf | docx | image
+    kind: str  # text | markdown | html | pdf | docx | xlsx | image
     media_type: str
 
 
@@ -79,6 +80,16 @@ def detect(filename: str, data: bytes) -> Detected:
         return Detected(
             "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         )
+    if ext == ".xlsx":
+        if not head.startswith(b"PK\x03\x04"):
+            raise UnsupportedFile("This file does not look like an Excel workbook.")
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                if "xl/workbook.xml" not in z.namelist():
+                    raise UnsupportedFile("This file does not look like an Excel workbook.")
+        except zipfile.BadZipFile:
+            raise UnsupportedFile("This Excel workbook is damaged.") from None
+        return Detected("xlsx", XLSX_MEDIA)
     if ext in IMAGE_MAGIC:
         magic, media = IMAGE_MAGIC[ext]
         if not head.startswith(magic):

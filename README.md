@@ -119,6 +119,7 @@ vero/
 | Connected | Notes and files (Settings → Notes and files): a read-only copy of an Obsidian vault folder on the server, the Notion pages you share with an integration, or a Google Drive folder, each in its own knowledge base. Synced hourly to daily or on demand, **only changed items copied again** (modified time, then SHA-256); deletions followed. Vero never writes back | ✅ Proactive 5 |
 | Connected | Telegram: pair your account with a one-time code, then chat with Vero from Telegram. Reading works there; adding or updating a note or to-do can be approved with a button; **anything that sends, deletes, books or pays must be confirmed in the web app**. Unpaired accounts are ignored | ✅ Proactive 6 |
 | Vision | Paste screenshots (Ctrl+V), drag and drop or pick photos and PDFs. Photos are scaled down and re-encoded in the browser, then cleaned again on the server: **location (EXIF/GPS) and other metadata are removed** before storing. PDFs up to 10 MB and 100 pages reach Claude as documents (it sees charts, scans and layout); others are read as text | ✅ Interaction 1 |
+| Code runner | Vero runs Python (pandas, numpy, matplotlib, openpyxl) on CSV, Excel and JSON files attached to the chat and shows the printed results and charts. Each run is a fresh container: **no network, read-only, only the chosen files, CPU/memory/time limits, unprivileged user**. It asks first, showing the code; you can trust one chat so it stops asking. Off by default | ✅ Interaction 4 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 
 ## Configuration
@@ -172,6 +173,9 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_OBSIDIAN_VAULTS` | – | Obsidian vaults on this server the owner may sync: `name=/path/to/vault,other=/path`. Only the owner sees them |
 | `VERO_TELEGRAM_BOT_TOKEN` / `VERO_TELEGRAM_WEBHOOK_SECRET` | – | Your Telegram bot (from @BotFather) and a random secret of 32+ letters, digits, `_` or `-` that Telegram sends with every update. Off unless both are set |
 | `VERO_TELEGRAM_BOT_USERNAME` | – | The bot's username, for the "Open in Telegram" pairing link |
+| `VERO_ENABLE_CODE_RUNNER` | `false` | The Python code runner. Needs Docker on the host and the runner image built once: `docker build -t vero-python-runner:1 backend/sandbox/python-runner` (it is never pulled from a registry). Not available inside docker compose by design |
+| `VERO_CODE_TIMEOUT_SECONDS` / `VERO_CODE_MEMORY` / `VERO_CODE_CPUS` | `60` / `1g` / `1` | Limits for each run; the container is removed when time runs out |
+| `VERO_CODE_RUNTIME` | – | A stronger container runtime for code runs, e.g. `runsc` (gVisor) if installed |
 | `VERO_ENABLE_SHELL_TOOL` | `false` | Runs commands in a throwaway Docker container (no network, read-only root, all capabilities dropped). Needs Docker on the host; not available inside docker compose by design (see SECURITY.md) |
 
 ### Connections (MCP), hooks and skills

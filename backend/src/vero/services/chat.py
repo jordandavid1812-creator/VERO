@@ -19,6 +19,7 @@ from vero.agent.permissions import MODES, Mode, Rule
 from vero.agent.runtime import ToolRuntime, Unattended, wrap_untrusted
 from vero.agent.subagents import subagents_for
 from vero.agent.tools.base import ToolContext
+from vero.agent.tools.code import TRUSTABLE_TOOLS
 from vero.agent.tools.google_tools import account_tools
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
 from vero.agent.tools.skills import SKILL_USE
@@ -435,6 +436,7 @@ class ChatService:
                 model_content,
                 can_search=runtime is not None and "knowledge_search" in runtime.tools,
                 native_pdf=bool(getattr(provider, "supports_documents", False)),
+                can_run_code=runtime is not None and "python_run" in runtime.tools,
             )
             if runtime is not None and docs:
                 runtime.tainted = True  # attached files are outside content
@@ -561,6 +563,7 @@ class ChatService:
         *,
         can_search: bool,
         native_pdf: bool = False,
+        can_run_code: bool = False,
     ) -> tuple[list[ImageInput], list[DocumentInput], str]:
         """Images go to the model as images, and PDFs as documents when the provider reads
         them (and they're small enough). Text files go inline, wrapped as untrusted content,
@@ -575,6 +578,14 @@ class ChatService:
                 images.append(
                     ImageInput(d.name, d.media_type, self.knowledge.path_for(d).read_bytes())
                 )
+                continue
+            if d.kind == "xlsx":
+                how = (
+                    f'read it by running Python (python_run with files=["{d.name}"])'
+                    if can_run_code
+                    else "spreadsheets can only be read by running code, which is off here"
+                )
+                blocks.append(f"[Attached Excel workbook {d.name}: {how}.]")
                 continue
             if (
                 native_pdf
@@ -624,6 +635,7 @@ class ChatService:
     ) -> ToolRuntime | None:
         s = self.settings
         user = db.get(User, user_id)
+        conv = db.get(Conversation, cid)
         connected = self.mcp.specs_for(user.role if user else None) if self.mcp else {}
         connected = {**connected, **account_tools(self.db, user_id)}
         tools = tools_for_chat(s, preset_tools, connected)
@@ -674,6 +686,7 @@ class ChatService:
             max_output_chars=s.tool_output_max_chars,
             subagents={k: v[2] for k, v in agent_defs.items()},
             unattended=unattended,
+            trusted_tools=TRUSTABLE_TOOLS if conv is not None and conv.trust_code else frozenset(),
         )
         rt.agent_defs = agent_defs  # type: ignore[attr-defined]
         return rt
